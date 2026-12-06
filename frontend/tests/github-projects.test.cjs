@@ -76,9 +76,10 @@ function hookModule() {
   const hooks = { ...React, useState: (value) => [typeof value === "function" ? value() : value, noop],
     useEffect: (effect) => effects.push(effect), useRef: (value) => ({ current: value }) };
   const exports = load({
-    React: hooks, FormData, AbortController,
+    React: hooks, FormData, AbortController, Headers,
     require: (name) => name === "react" ? hooks : require(name),
     fetch: async (url, options) => {
+      if (url.endsWith("/auth/csrf")) return { ok: true, json: async () => ({ token: "test", headerName: "X-XSRF-TOKEN" }) };
       requests.push({ url, ...options });
       return { ok: true, status: 200, json: async () => url.endsWith("/counts") ? { personalDemo: 1, learning: 2 } : url.includes("?") ? { items: [], total: 0 } : project };
     },
@@ -111,7 +112,7 @@ test("new projects send the selected category and edits never replace remote met
       assert.equal(requests[0].method, "PATCH");
       assert.equal(body.category, "PERSONAL_DEMO");
       assert.equal(body.notes, project.notes);
-      assert.deepEqual(Object.keys(body).sort(), ["category", "notes"]);
+      assert.deepEqual(Object.keys(body).sort(), ["category", "notes", "tagIds"]);
     }
   }
 });

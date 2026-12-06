@@ -43,7 +43,12 @@ public final class ModuleModels {
             /** 创建时间。 */
             OffsetDateTime createdAt,
             /** 最后更新时间。 */
-            OffsetDateTime updatedAt) {
+            OffsetDateTime updatedAt,
+            com.aiworkbench.auth.DataAccess.Ownership ownership) {
+        public ModuleResponse(UUID id, String name, String description, String icon, int sortOrder,
+                              String status, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+            this(id, name, description, icon, sortOrder, status, createdAt, updatedAt, null);
+        }
     }
 
     /**

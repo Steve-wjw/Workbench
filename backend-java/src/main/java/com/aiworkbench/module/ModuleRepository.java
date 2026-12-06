@@ -9,6 +9,8 @@ import java.util.UUID;
 
 import com.aiworkbench.common.PageRequest;
 import com.aiworkbench.common.PageResponse;
+import com.aiworkbench.auth.CurrentUser;
+import com.aiworkbench.auth.DataAccess;
 
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -54,17 +56,17 @@ public class ModuleRepository {
                 .addValue("limit", pageRequest.size())
                 .addValue("offset", pageRequest.offset());
         List<ModuleModels.ModuleResponse> items = jdbc.query("""
-                SELECT id, name, description, icon, sort_order, status, created_at, updated_at
+                SELECT %s id, name, description, icon, sort_order, status, created_at, updated_at
                 FROM core.modules
-                WHERE (:keyword = '' OR name ILIKE :likeKeyword)
+                WHERE %s AND (:keyword = '' OR name ILIKE :likeKeyword)
                 ORDER BY sort_order, name
                 LIMIT :limit OFFSET :offset
-                """, params, ROW_MAPPER);
+                """.formatted(DataAccess.columns("modules"), DataAccess.visible("modules")), params, ROW_MAPPER);
         Long total = jdbc.queryForObject("""
                 SELECT COUNT(*)
                 FROM core.modules
-                WHERE (:keyword = '' OR name ILIKE :likeKeyword)
-                """, params, Long.class);
+                WHERE %s AND (:keyword = '' OR name ILIKE :likeKeyword)
+                """.formatted(DataAccess.visible("modules")), params, Long.class);
         return new PageResponse<>(items, pageRequest.page(), pageRequest.size(), total == null ? 0 : total);
     }
 
@@ -76,9 +78,9 @@ public class ModuleRepository {
      */
     public ModuleModels.ModuleResponse findById(UUID id) {
         List<ModuleModels.ModuleResponse> results = jdbc.query("""
-                SELECT id, name, description, icon, sort_order, status, created_at, updated_at
-                FROM core.modules WHERE id = :id
-                """, Map.of("id", id), ROW_MAPPER);
+                SELECT %s id, name, description, icon, sort_order, status, created_at, updated_at
+                FROM core.modules WHERE id = :id AND %s
+                """.formatted(DataAccess.columns("modules"), DataAccess.visible("modules")), Map.of("id", id), ROW_MAPPER);
         return results.isEmpty() ? null : results.getFirst();
     }
 
@@ -92,11 +94,12 @@ public class ModuleRepository {
         UUID id = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO core.modules
-                    (id, name, description, icon, sort_order, status)
+                    (id, name, description, icon, sort_order, status, created_by, owner_id)
                 VALUES
-                    (:id, :name, :description, :icon, :sortOrder, :status)
+                    (:id, :name, :description, :icon, :sortOrder, :status, :actor, :actor)
                 """, new MapSqlParameterSource()
                 .addValue("id", id)
+                .addValue("actor", CurrentUser.get().id())
                 .addValue("name", request.name().trim())
                 .addValue("description", blankToNull(request.description()))
                 .addValue("icon", blankToNull(request.icon()))
@@ -113,6 +116,7 @@ public class ModuleRepository {
      * @return 更新后的模块
      */
     public ModuleModels.ModuleResponse update(UUID id, ModuleModels.UpdateModuleRequest request) {
+        requireWrite(id);
         jdbc.update("""
                 UPDATE core.modules
                 SET name = COALESCE(:name, name),
@@ -139,7 +143,13 @@ public class ModuleRepository {
      * @return 是否删除成功
      */
     public boolean delete(UUID id) {
+        requireWrite(id);
+        DataAccess.requireSafeTaxonomyDelete(jdbc, "modules", id);
         return jdbc.update("DELETE FROM core.modules WHERE id = :id", Map.of("id", id)) > 0;
+    }
+
+    public void requireWrite(UUID id) {
+        DataAccess.requireWrite(jdbc, "modules", id);
     }
 
     /**
@@ -159,7 +169,8 @@ public class ModuleRepository {
                 resultSet.getInt("sort_order"),
                 resultSet.getString("status"),
                 resultSet.getObject("created_at", OffsetDateTime.class),
-                resultSet.getObject("updated_at", OffsetDateTime.class));
+                resultSet.getObject("updated_at", OffsetDateTime.class),
+                DataAccess.ownership(resultSet));
     }
 
     /** 将空字符串规范化为数据库 {@code NULL}。 */

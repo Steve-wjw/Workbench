@@ -10,6 +10,8 @@ import java.util.UUID;
 
 import com.aiworkbench.common.PageRequest;
 import com.aiworkbench.common.PageResponse;
+import com.aiworkbench.auth.CurrentUser;
+import com.aiworkbench.auth.DataAccess;
 
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -54,19 +56,20 @@ public class TagRepository {
                 .addValue("limit", pageRequest.size())
                 .addValue("offset", pageRequest.offset());
         List<TagModels.TagResponse> items = jdbc.query("""
-                SELECT t.id, t.name, t.parent_id, t.color,
+                SELECT %s t.id, t.name, t.parent_id, t.color,
                        t.created_at, t.updated_at,
-                       (SELECT COUNT(*) FROM core.document_tags dt WHERE dt.tag_id = t.id)
-                         + (SELECT COUNT(*) FROM core.interview_question_tags qt WHERE qt.tag_id = t.id) AS usage_count
+                       (SELECT COUNT(*) FROM core.document_tags dt JOIN core.documents d ON d.id = dt.document_id WHERE dt.tag_id = t.id AND %s)
+                         + (SELECT COUNT(*) FROM core.interview_question_tags qt JOIN core.interview_questions q ON q.id = qt.question_id WHERE qt.tag_id = t.id AND %s)
+                         + (SELECT COUNT(*) FROM core.github_project_tags pt JOIN core.github_projects p ON p.id = pt.project_id WHERE pt.tag_id = t.id AND %s) AS usage_count
                 FROM core.tags t
-                WHERE (:keyword = '' OR t.name ILIKE :likeKeyword)
+                WHERE %s AND (:keyword = '' OR t.name ILIKE :likeKeyword)
                 ORDER BY t.name
                 LIMIT :limit OFFSET :offset
-                """, params, ROW_MAPPER);
+                """.formatted(DataAccess.columns("t"), DataAccess.visible("d"), DataAccess.visible("q"), DataAccess.visible("p"), DataAccess.visible("t")), params, ROW_MAPPER);
         Long total = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM core.tags
-                WHERE (:keyword = '' OR name ILIKE :likeKeyword)
-                """, params, Long.class);
+                WHERE %s AND (:keyword = '' OR name ILIKE :likeKeyword)
+                """.formatted(DataAccess.visible("tags")), params, Long.class);
         return new PageResponse<>(items, pageRequest.page(), pageRequest.size(), total == null ? 0 : total);
     }
 
@@ -78,12 +81,13 @@ public class TagRepository {
      */
     public TagModels.TagResponse findById(UUID id) {
         List<TagModels.TagResponse> results = jdbc.query("""
-                SELECT t.id, t.name, t.parent_id, t.color,
+                SELECT %s t.id, t.name, t.parent_id, t.color,
                        t.created_at, t.updated_at,
-                       (SELECT COUNT(*) FROM core.document_tags dt WHERE dt.tag_id = t.id)
-                         + (SELECT COUNT(*) FROM core.interview_question_tags qt WHERE qt.tag_id = t.id) AS usage_count
-                FROM core.tags t WHERE t.id = :id
-                """, Map.of("id", id), ROW_MAPPER);
+                       (SELECT COUNT(*) FROM core.document_tags dt JOIN core.documents d ON d.id = dt.document_id WHERE dt.tag_id = t.id AND %s)
+                         + (SELECT COUNT(*) FROM core.interview_question_tags qt JOIN core.interview_questions q ON q.id = qt.question_id WHERE qt.tag_id = t.id AND %s)
+                         + (SELECT COUNT(*) FROM core.github_project_tags pt JOIN core.github_projects p ON p.id = pt.project_id WHERE pt.tag_id = t.id AND %s) AS usage_count
+                FROM core.tags t WHERE t.id = :id AND %s
+                """.formatted(DataAccess.columns("t"), DataAccess.visible("d"), DataAccess.visible("q"), DataAccess.visible("p"), DataAccess.visible("t")), Map.of("id", id), ROW_MAPPER);
         return results.isEmpty() ? null : results.getFirst();
     }
 
@@ -98,12 +102,13 @@ public class TagRepository {
             return List.of();
         }
         return jdbc.query("""
-                SELECT t.id, t.name, t.parent_id, t.color,
+                SELECT %s t.id, t.name, t.parent_id, t.color,
                        t.created_at, t.updated_at,
-                       (SELECT COUNT(*) FROM core.document_tags dt WHERE dt.tag_id = t.id)
-                         + (SELECT COUNT(*) FROM core.interview_question_tags qt WHERE qt.tag_id = t.id) AS usage_count
-                FROM core.tags t WHERE t.id IN (:ids) ORDER BY t.name
-                """, Map.of("ids", ids), ROW_MAPPER);
+                       (SELECT COUNT(*) FROM core.document_tags dt JOIN core.documents d ON d.id = dt.document_id WHERE dt.tag_id = t.id AND %s)
+                         + (SELECT COUNT(*) FROM core.interview_question_tags qt JOIN core.interview_questions q ON q.id = qt.question_id WHERE qt.tag_id = t.id AND %s)
+                         + (SELECT COUNT(*) FROM core.github_project_tags pt JOIN core.github_projects p ON p.id = pt.project_id WHERE pt.tag_id = t.id AND %s) AS usage_count
+                FROM core.tags t WHERE t.id IN (:ids) AND %s ORDER BY t.name
+                """.formatted(DataAccess.columns("t"), DataAccess.visible("d"), DataAccess.visible("q"), DataAccess.visible("p"), DataAccess.visible("t")), Map.of("ids", ids), ROW_MAPPER);
     }
 
     /**
@@ -115,10 +120,11 @@ public class TagRepository {
     public TagModels.TagResponse insert(TagModels.CreateTagRequest request) {
         UUID id = UUID.randomUUID();
         jdbc.update("""
-                INSERT INTO core.tags (id, name, parent_id, color)
-                VALUES (:id, :name, :parentId, :color)
+                INSERT INTO core.tags (id, name, parent_id, color, created_by, owner_id)
+                VALUES (:id, :name, :parentId, :color, :actor, :actor)
                 """, new MapSqlParameterSource()
                 .addValue("id", id)
+                .addValue("actor", CurrentUser.get().id())
                 .addValue("name", request.name().trim())
                 .addValue("parentId", request.parentId())
                 .addValue("color", blankToNull(request.color())));
@@ -133,6 +139,7 @@ public class TagRepository {
      * @return 更新后的标签
      */
     public TagModels.TagResponse update(UUID id, TagModels.UpdateTagRequest request) {
+        requireWrite(id);
         jdbc.update("""
                 UPDATE core.tags
                 SET name = COALESCE(:name, name),
@@ -155,6 +162,8 @@ public class TagRepository {
      * @return 是否删除成功
      */
     public boolean delete(UUID id) {
+        requireWrite(id);
+        DataAccess.requireSafeTaxonomyDelete(jdbc, "tags", id);
         return jdbc.update("DELETE FROM core.tags WHERE id = :id", Map.of("id", id)) > 0;
     }
 
@@ -166,9 +175,13 @@ public class TagRepository {
      */
     public boolean exists(UUID id) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
-                "SELECT EXISTS (SELECT 1 FROM core.tags WHERE id = :id)",
+                "SELECT EXISTS (SELECT 1 FROM core.tags WHERE id = :id AND " + DataAccess.visible("tags") + ")",
                 Map.of("id", id),
                 Boolean.class));
+    }
+
+    public void requireWrite(UUID id) {
+        DataAccess.requireWrite(jdbc, "tags", id);
     }
 
     /**
@@ -187,7 +200,8 @@ public class TagRepository {
                 resultSet.getString("color"),
                 resultSet.getLong("usage_count"),
                 resultSet.getObject("created_at", OffsetDateTime.class),
-                resultSet.getObject("updated_at", OffsetDateTime.class));
+                resultSet.getObject("updated_at", OffsetDateTime.class),
+                DataAccess.ownership(resultSet));
     }
 
     /** 将空字符串规范化为数据库 {@code NULL}。 */

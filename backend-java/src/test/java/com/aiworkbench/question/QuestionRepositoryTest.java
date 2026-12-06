@@ -22,13 +22,17 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 记录 SQL 和参数，不连接或修改真实数据库。 */
 class QuestionRepositoryTest {
+    @org.junit.jupiter.api.BeforeEach void actor() { com.aiworkbench.auth.TestIdentity.admin(); }
+    @org.junit.jupiter.api.AfterEach void clearActor() { com.aiworkbench.auth.TestIdentity.clear(); }
     private final RecordingJdbc jdbc = new RecordingJdbc();
     private final QuestionRepository repository = new QuestionRepository(jdbc, new TagRepository(null) {
         @Override
         public List<TagModels.TagResponse> findByIds(Collection<UUID> ids) {
             return List.of();
         }
-    });
+    }) {
+        @Override public void requireWrite(Long id) {}
+    };
 
     @Test
     void createPreservesMarkdownWhitespaceAndMapsItBackToResponse() {

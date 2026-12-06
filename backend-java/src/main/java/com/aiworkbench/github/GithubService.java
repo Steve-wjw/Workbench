@@ -61,6 +61,7 @@ public class GithubService {
     }
 
     public GithubModels.ProjectResponse update(Long id, GithubModels.UpdateRequest request) {
+        repository.requireWrite(id);
         var project = get(id);
         if (request.category() != null) {
             checkDuplicate(request.category(), project.fullName(), project.githubRepoId(), id);
@@ -73,6 +74,7 @@ public class GithubService {
     }
 
     public GithubModels.ProjectResponse sync(Long id) {
+        repository.requireWrite(id);
         var stored = stored(id);
         var project = stored.project();
         var previous = project.githubRepoId() == null ? null : new GithubModels.Metadata(

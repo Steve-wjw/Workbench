@@ -1,0 +1,23 @@
+[Unit]
+Description=Workbench Index Worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=workbench
+Group=workbench
+WorkingDirectory=/srv/workbench/backend-python
+EnvironmentFile=/etc/workbench/生产环境.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/srv/workbench/backend-python/.venv/bin/python -m app.worker
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=60
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

@@ -157,6 +157,7 @@ class GithubServiceTest {
     }
 
     private static class MemoryRepository extends GithubRepository {
+        @Override public void requireWrite(Long id) {}
         private final Map<Long, GithubModels.StoredProject> rows = new LinkedHashMap<>();
         private long sequence = 9_007_199_254_740_993L;
         MemoryRepository() { super(null); }

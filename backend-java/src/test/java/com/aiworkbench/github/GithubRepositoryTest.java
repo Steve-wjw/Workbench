@@ -13,8 +13,11 @@ import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class GithubRepositoryTest {
+    @org.junit.jupiter.api.BeforeEach void actor() { com.aiworkbench.auth.TestIdentity.admin(); }
+    @org.junit.jupiter.api.AfterEach void clearActor() { com.aiworkbench.auth.TestIdentity.clear(); }
     private final RecordingJdbc jdbc = new RecordingJdbc();
     private final GithubRepository repository = new GithubRepository(jdbc) {
+        @Override public void requireWrite(Long id) {}
         @Override public GithubModels.StoredProject findById(Long id) {
             return new GithubModels.StoredProject(null, null);
         }
@@ -69,6 +72,9 @@ class GithubRepositoryTest {
         private final List<String> sql = new ArrayList<>();
         private final List<SqlParameterSource> parameters = new ArrayList<>();
         RecordingJdbc() { super(new JdbcTemplate()); }
+        @Override public <T> T queryForObject(String sql, java.util.Map<String, ?> params, Class<T> type) {
+            return type.cast(1L);
+        }
         @Override public <T> List<T> query(String statement, SqlParameterSource params, RowMapper<T> mapper) {
             sql.add(statement); parameters.add(params); return List.of();
         }

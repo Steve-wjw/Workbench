@@ -1,0 +1,6 @@
+**
+!backend-java/
+!backend-java/pom.xml
+!backend-java/src/
+!backend-java/src/main/
+!backend-java/src/main/**

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -22,7 +22,7 @@ function sql(input, allowFailure = false) {
     "-v", "ON_ERROR_STOP=1", "-Atq"], input, allowFailure);
 }
 const scalar = (input) => sql(input).stdout.trim();
-const migration = readFileSync(path.join(root, "docs/SQL/GitHub项目建表.sql"), "utf8");
+const migration = readFileSync(path.join(root, "docs/V1/SQL/GitHub项目建表.sql"), "utf8");
 const schema = readFileSync(path.join(root, "infra/postgres/init/002-create-business-tables.sql"), "utf8");
 const initBlock = schema.slice(schema.indexOf("CREATE TABLE IF NOT EXISTS core.github_projects ("), schema.indexOf("CREATE TABLE IF NOT EXISTS rag.document_chunks"));
 
@@ -35,12 +35,12 @@ before(() => {
 beforeEach(() => sql("DROP SCHEMA IF EXISTS core CASCADE; CREATE SCHEMA core;"));
 after(() => {
   if (started) run("pg_ctl", ["-D", path.join(temp, "data"), "-m", "fast", "-w", "stop"]);
-  console.log(`Isolated test artifacts: ${temp}`);
+  rmSync(temp, { recursive: true, force: true });
 });
 
 test("initial schema and migration use the same GitHub schema", () => {
   const migrationBlock = migration.slice(migration.indexOf("CREATE TABLE"), migration.lastIndexOf("COMMIT;")).trim();
-  assert.equal(migrationBlock, initBlock.trim());
+  assert.equal(migrationBlock.split("CREATE UNIQUE INDEX")[0].trim(), initBlock.split("DO $$")[0].trim());
   sql(initBlock);
   assert.equal(scalar(`SELECT is_identity FROM information_schema.columns WHERE table_schema='core'
     AND table_name='github_projects' AND column_name='id'`), "YES");

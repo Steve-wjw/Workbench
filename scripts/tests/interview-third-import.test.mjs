@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -60,7 +60,7 @@ beforeEach(() => {
 
 after(() => {
   if (started) run("pg_ctl", ["-D", data, "-m", "fast", "-w", "stop"]);
-  console.log(`Isolated PostgreSQL test files: ${temp}`);
+  rmSync(temp, { recursive: true, force: true });
 });
 
 test("imports all content, structured follow-ups, heading difficulty and exact tags in document order", () => {

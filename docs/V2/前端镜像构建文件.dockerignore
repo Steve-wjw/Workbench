@@ -1,0 +1,16 @@
+**
+!frontend/
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/vite.config.ts
+!frontend/tsconfig*.json
+!frontend/src/
+!frontend/src/**
+!frontend/public/
+!frontend/public/**
+!frontend/vendor/
+!frontend/vendor/**
+!docs/
+!docs/V2/
+!docs/V2/容器反向代理配置.conf

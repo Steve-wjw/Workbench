@@ -1,0 +1,14 @@
+FROM maven:3.9-eclipse-temurin-21 AS build
+WORKDIR /build
+COPY backend-java/pom.xml .
+COPY backend-java/src ./src
+RUN mvn -B -DskipTests package
+
+FROM eclipse-temurin:21-jre-jammy
+RUN groupadd -g 10001 workbench && useradd -u 10001 -g workbench -M workbench \
+    && mkdir -p /app/data && chown -R workbench:workbench /app
+WORKDIR /app
+COPY --from=build --chown=10001:10001 /build/target/workbench-api-2.0.0.jar /app/app.jar
+USER 10001:10001
+EXPOSE 8080
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=70", "-jar", "/app/app.jar"]

@@ -12,6 +12,8 @@ import com.aiworkbench.common.PageRequest;
 import com.aiworkbench.common.PageResponse;
 import com.aiworkbench.tag.TagModels;
 import com.aiworkbench.tag.TagRepository;
+import com.aiworkbench.auth.CurrentUser;
+import com.aiworkbench.auth.DataAccess;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -74,12 +76,12 @@ public class QuestionRepository {
                 .addValue("limit", pageRequest.size())
                 .addValue("offset", pageRequest.offset());
         List<QuestionModels.QuestionResponse> items = jdbc.query("""
-                SELECT q.id, q.module_id, m.name AS module_name, q.question,
+                SELECT %s q.id, q.module_id, m.name AS module_name, q.question,
                        q.answer, q.detailed_answer, q.follow_up_questions, q.difficulty,
                        q.mastery_status, q.source_type, q.created_at, q.updated_at
                 FROM core.interview_questions q
-                LEFT JOIN core.modules m ON m.id = q.module_id
-                WHERE (:keyword = '' OR q.question ILIKE :likeKeyword OR q.answer ILIKE :likeKeyword
+                LEFT JOIN core.modules m ON m.id = q.module_id AND %s
+                WHERE %s AND (:keyword = '' OR q.question ILIKE :likeKeyword OR q.answer ILIKE :likeKeyword
                        OR q.follow_up_questions ILIKE :likeKeyword)
                   AND (CAST(:moduleId AS uuid) IS NULL OR q.module_id = CAST(:moduleId AS uuid))
                   AND (CAST(:tagId AS uuid) IS NULL OR EXISTS (
@@ -90,11 +92,11 @@ public class QuestionRepository {
                   AND (CAST(:masteryStatus AS varchar) IS NULL OR q.mastery_status = CAST(:masteryStatus AS varchar))
                 ORDER BY q.id ASC
                 LIMIT :limit OFFSET :offset
-                """, params, rowMapper());
+                """.formatted(DataAccess.columns("q"), DataAccess.visible("m"), DataAccess.visible("q")), params, rowMapper());
         Long total = jdbc.queryForObject("""
                 SELECT COUNT(*)
                 FROM core.interview_questions q
-                WHERE (:keyword = '' OR q.question ILIKE :likeKeyword OR q.answer ILIKE :likeKeyword
+                WHERE %s AND (:keyword = '' OR q.question ILIKE :likeKeyword OR q.answer ILIKE :likeKeyword
                        OR q.follow_up_questions ILIKE :likeKeyword)
                   AND (CAST(:moduleId AS uuid) IS NULL OR q.module_id = CAST(:moduleId AS uuid))
                   AND (CAST(:tagId AS uuid) IS NULL OR EXISTS (
@@ -103,7 +105,7 @@ public class QuestionRepository {
                   ))
                   AND (CAST(:difficulty AS varchar) IS NULL OR q.difficulty = CAST(:difficulty AS varchar))
                   AND (CAST(:masteryStatus AS varchar) IS NULL OR q.mastery_status = CAST(:masteryStatus AS varchar))
-                """, params, Long.class);
+                """.formatted(DataAccess.visible("q")), params, Long.class);
         return new PageResponse<>(
                 items.stream().map(this::withTags).toList(),
                 pageRequest.page(),
@@ -119,13 +121,13 @@ public class QuestionRepository {
      */
     public QuestionModels.QuestionResponse findById(Long id) {
         List<QuestionModels.QuestionResponse> results = jdbc.query("""
-                SELECT q.id, q.module_id, m.name AS module_name, q.question,
+                SELECT %s q.id, q.module_id, m.name AS module_name, q.question,
                        q.answer, q.detailed_answer, q.follow_up_questions, q.difficulty,
                        q.mastery_status, q.source_type, q.created_at, q.updated_at
                 FROM core.interview_questions q
-                LEFT JOIN core.modules m ON m.id = q.module_id
-                WHERE q.id = :id
-                """, Map.of("id", id), rowMapper());
+                LEFT JOIN core.modules m ON m.id = q.module_id AND %s
+                WHERE q.id = :id AND %s
+                """.formatted(DataAccess.columns("q"), DataAccess.visible("m"), DataAccess.visible("q")), Map.of("id", id), rowMapper());
         return results.isEmpty() ? null : withTags(results.getFirst());
     }
 
@@ -139,12 +141,13 @@ public class QuestionRepository {
             QuestionModels.CreateQuestionRequest request) {
         Long id = jdbc.queryForObject("""
                 INSERT INTO core.interview_questions
-                    (module_id, question, answer, detailed_answer, follow_up_questions, difficulty, mastery_status, source_type)
+                    (module_id, question, answer, detailed_answer, follow_up_questions, difficulty, mastery_status, source_type, created_by, owner_id)
                 VALUES
-                    (:moduleId, :question, :answer, :detailedAnswer, :followUpQuestions, :difficulty, :masteryStatus, :sourceType)
+                    (:moduleId, :question, :answer, :detailedAnswer, :followUpQuestions, :difficulty, :masteryStatus, :sourceType, :actor, :actor)
                 RETURNING id
                 """, new MapSqlParameterSource()
                 .addValue("moduleId", request.moduleId())
+                .addValue("actor", CurrentUser.get().id())
                 .addValue("question", request.question().trim())
                 .addValue("answer", request.answer().trim())
                 .addValue("detailedAnswer", blankToNull(request.detailedAnswer()))
@@ -166,6 +169,7 @@ public class QuestionRepository {
     public QuestionModels.QuestionResponse update(
             Long id,
             QuestionModels.UpdateQuestionRequest request) {
+        requireWrite(id);
         jdbc.update("""
                 UPDATE core.interview_questions
                 SET module_id = COALESCE(:moduleId, module_id),
@@ -201,7 +205,12 @@ public class QuestionRepository {
      * @return 是否删除成功
      */
     public boolean delete(Long id) {
+        requireWrite(id);
         return jdbc.update("DELETE FROM core.interview_questions WHERE id = :id", Map.of("id", id)) > 0;
+    }
+
+    public void requireWrite(Long id) {
+        DataAccess.requireWrite(jdbc, "interview_questions", id);
     }
 
     /**
@@ -249,7 +258,8 @@ public class QuestionRepository {
                 question.sourceType(),
                 tagRepository.findByIds(ids),
                 question.createdAt(),
-                question.updatedAt());
+                question.updatedAt(),
+                question.ownership());
     }
 
     /** 返回使用当前 Jackson 映射器的行映射器。 */
@@ -279,7 +289,8 @@ public class QuestionRepository {
                 resultSet.getString("source_type"),
                 List.<TagModels.TagResponse>of(),
                 resultSet.getObject("created_at", OffsetDateTime.class),
-                resultSet.getObject("updated_at", OffsetDateTime.class));
+                resultSet.getObject("updated_at", OffsetDateTime.class),
+                DataAccess.ownership(resultSet));
     }
 
     /** 返回非空字符串，否则使用默认值。 */

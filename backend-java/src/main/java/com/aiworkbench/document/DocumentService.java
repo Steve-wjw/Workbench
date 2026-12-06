@@ -189,6 +189,7 @@ public class DocumentService {
             String title,
             UUID moduleId,
             List<UUID> tagIds) {
+        validateReferences(moduleId, tagIds);
         if (file == null || file.isEmpty()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "EMPTY_FILE", "Markdown 文件不能为空");
         }
@@ -208,7 +209,6 @@ public class DocumentService {
                         existing.id());
             }
             Path savedPath = saveMarkdownFile(originalName, content);
-            validateReferences(moduleId, tagIds);
             DocumentModels.DocumentResponse document = repository.insert(
                     new DocumentModels.CreateDocumentRequest(
                             moduleId,
@@ -238,6 +238,7 @@ public class DocumentService {
      */
     @Transactional
     public DocumentModels.DocumentResponse update(UUID id, DocumentModels.UpdateDocumentRequest request) {
+        repository.requireWrite(id);
         DocumentModels.DocumentResponse current = get(id);
         validateReferences(request.moduleId(), request.tagIds());
         validateSourcePath(request.sourcePath());
@@ -282,6 +283,7 @@ public class DocumentService {
      */
     @Transactional
     public DocumentModels.IndexJobResponse reindex(UUID id) {
+        repository.requireWrite(id);
         if ("ARCHIVED".equals(get(id).status())) {
             throw new ApiException(HttpStatus.CONFLICT, "DOCUMENT_ARCHIVED", "请先取消归档，再重新索引");
         }
@@ -315,7 +317,7 @@ public class DocumentService {
         if (moduleId != null && moduleRepository.findById(moduleId) == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "MODULE_NOT_FOUND", "所属模块不存在");
         }
-        if (tagIds != null && tagIds.stream().distinct().anyMatch(tagId -> !tagRepository.exists(tagId))) {
+        if (tagIds != null && tagIds.stream().distinct().anyMatch(tagId -> tagId == null || !tagRepository.exists(tagId))) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "TAG_NOT_FOUND", "关联标签不存在");
         }
     }

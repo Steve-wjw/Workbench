@@ -37,22 +37,23 @@ import { extractFollowUpTitles, followUpText, parseFollowUps, serializeFollowUps
 import { readNavigationState, saveNavigationState, type View } from "./navigationState";
 import { api } from "./api";
 import GithubProjects, { type GithubCategory } from "./GithubProjects";
+import { AccountBar, editable, type Owned } from "./Auth";
 
 /** Java API 的统一分页响应。 */
 type Page<T> = { items: T[]; page: number; size: number; total: number };
 
 /** 模块列表项。 */
-type Module = {
+type Module = Owned & {
   id: string; name: string; description?: string; sortOrder: number; status: string;
 };
 
 /** 标签列表项。 */
-type TagItem = {
+type TagItem = Owned & {
   id: string; name: string; color?: string; usageCount: number;
 };
 
 /** 面试题自增 BIGINT 主键在 API 中使用十进制字符串，避免浏览器精度丢失。 */
-type Question = {
+type Question = Owned & {
   id: string; moduleId?: string; moduleName?: string; question: string; answer: string;
   detailedAnswer?: string; followUpQuestions?: string; difficulty: string; masteryStatus: string; sourceType: "MANUAL" | "DOCUMENT"; tags: TagItem[]; updatedAt: string;
 };
@@ -63,7 +64,7 @@ type GeneratedQuestion = {
 };
 
 /** 资料列表和详情使用的前端模型。 */
-type DocumentItem = {
+type DocumentItem = Owned & {
   id: string; moduleId?: string; moduleName?: string; title: string; content: string;
   normalizedContent?: string; sourceType: string; sourceName?: string; sourcePath?: string;
   contentHash?: string; status: string; indexError?: string; indexedAt?: string;
@@ -310,7 +311,8 @@ function App() {
             </div>
           ))}
         </nav>
-        <div className="sidebar-footer">
+        <div className="sidebar-footer account-footer">
+          <AccountBar />
           <BackendStatus />
         </div>
       </aside>
@@ -532,13 +534,15 @@ function QuestionsPage({ questions, modules, tags, selected, restoring = false, 
   const [mastery, setMastery] = useState("");
   const [moduleId, setModuleId] = useState("");
   const [tagId, setTagId] = useState("");
+  const [sourceType, setSourceType] = useState("");
   const filtered = useMemo(() => questions.filter((question) =>
     (!keyword || `${question.question} ${question.answer} ${followUpText(question.followUpQuestions)}`.toLowerCase().includes(keyword.toLowerCase())) &&
     (!difficulty || question.difficulty === difficulty) &&
     (!mastery || question.masteryStatus === mastery) &&
     (!moduleId || question.moduleId === moduleId) &&
-    (!tagId || question.tags.some((tag) => tag.id === tagId))
-  ), [questions, keyword, difficulty, mastery, moduleId, tagId]);
+    (!tagId || question.tags.some((tag) => tag.id === tagId)) &&
+    (!sourceType || (question.sourceType || "MANUAL") === sourceType)
+  ), [questions, keyword, difficulty, mastery, moduleId, tagId, sourceType]);
   if (selected) {
     return <QuestionDetail key={selected.id} question={selected} onBack={() => onSelect(null)} onEdit={onEdit} onDelete={onDelete} onSaveFollowUps={onSaveFollowUps} />;
   }
@@ -546,7 +550,14 @@ function QuestionsPage({ questions, modules, tags, selected, restoring = false, 
   return (
     <section className="page-section">
       <div className="section-heading"><div><p className="eyebrow">QUESTION BANK</p><h2>面试题库</h2></div><button className="primary-button" onClick={onNew}><Plus size={16} />新建面试题</button></div>
-      <div className="filter-bar"><label className="search-field"><Search size={16} /><input placeholder="搜索问题、答案或追问" value={keyword} onChange={(event) => setKeyword(event.target.value)} /></label><select value={moduleId} onChange={(event) => setModuleId(event.target.value)}><option value="">全部模块</option>{modules.map((module) => <option key={module.id} value={module.id}>{module.name}</option>)}</select><select value={tagId} onChange={(event) => setTagId(event.target.value)}><option value="">全部标签</option>{tags.map((tag) => <option key={tag.id} value={tag.id}>{tag.name}</option>)}</select><select value={difficulty} onChange={(event) => setDifficulty(event.target.value)}><option value="">全部难度</option><option value="EASY">简单</option><option value="MEDIUM">中等</option><option value="HARD">困难</option></select><select value={mastery} onChange={(event) => setMastery(event.target.value)}><option value="">全部掌握状态</option><option value="NOT_STARTED">未开始</option><option value="LEARNING">学习中</option><option value="MASTERED">已掌握</option></select></div>
+      <div className="filter-bar">
+        <label className="search-field"><Search size={16} /><input placeholder="搜索问题、答案或追问" value={keyword} onChange={(event) => setKeyword(event.target.value)} /></label>
+        <select value={moduleId} onChange={(event) => setModuleId(event.target.value)}><option value="">全部模块</option>{modules.map((module) => <option key={module.id} value={module.id}>{module.name}</option>)}</select>
+        <select value={tagId} onChange={(event) => setTagId(event.target.value)}><option value="">全部标签</option>{tags.map((tag) => <option key={tag.id} value={tag.id}>{tag.name}</option>)}</select>
+        <select value={difficulty} onChange={(event) => setDifficulty(event.target.value)}><option value="">全部难度</option><option value="EASY">简单</option><option value="MEDIUM">中等</option><option value="HARD">困难</option></select>
+        <select value={mastery} onChange={(event) => setMastery(event.target.value)}><option value="">全部掌握状态</option><option value="NOT_STARTED">未开始</option><option value="LEARNING">学习中</option><option value="MASTERED">已掌握</option></select>
+        <select aria-label="面经来源" value={sourceType} onChange={(event) => setSourceType(event.target.value)}><option value="">全部来源</option><option value="MANUAL">手动增加</option><option value="DOCUMENT">资料库生成</option></select>
+      </div>
       <div className="list-panel">{filtered.length === 0 ? <EmptyState icon={<Search size={19} />} title="没有匹配的面试题" /> : filtered.map((question) => (
         <div className="question-card" key={question.id}>
           <button type="button" className="question-card-main question-open-button" onClick={() => onSelect(question)} aria-label={`查看面试题：${question.question}`}>
@@ -555,7 +566,7 @@ function QuestionsPage({ questions, modules, tags, selected, restoring = false, 
             <FollowUpTitles markdown={question.followUpQuestions} />
             {question.tags.length > 0 && <span className="tag-list">{question.tags.map((tag) => <span className="tag-chip" key={tag.id}>#{tag.name}</span>)}</span>}
           </button>
-          <div className="row-actions"><button className="icon-button" title="编辑" onClick={() => onEdit(question)}><Pencil size={15} /></button><button className="icon-button danger" title="删除" onClick={() => void onDelete(question.id)}><Trash2 size={15} /></button></div>
+          {editable(question) && <div className="row-actions"><button className="icon-button" title="编辑" onClick={() => onEdit(question)}><Pencil size={15} /></button><button className="icon-button danger" title="删除" onClick={() => void onDelete(question.id)}><Trash2 size={15} /></button></div>}
         </div>
       ))}</div>
     </section>
@@ -580,7 +591,7 @@ function QuestionDetail({ question, onBack, onEdit, onDelete, onSaveFollowUps }:
       <button className="back-button" disabled={followUpSaving} onClick={() => { if (!followUpEditing || window.confirm("追问尚未保存，确认放弃修改？")) onBack(); }}><ArrowLeft size={16} />返回 AI 面经</button>
       <div className="detail-header">
         <div><p className="eyebrow">QUESTION DETAIL</p><h2>面试题详情</h2><p>{question.moduleName ?? "未分类"} · {questionSourceLabel(question.sourceType)} · 更新于 {formatDate(question.updatedAt)}</p></div>
-        <div className="row-actions"><button className="secondary-button" disabled={followUpSaving || followUpEditing} onClick={() => onEdit(question)}><Pencil size={15} />编辑</button><button className="icon-button danger" disabled={followUpSaving || followUpEditing} title="删除面试题" onClick={() => void onDelete(question.id)}><Trash2 size={15} /></button></div>
+        {editable(question) && <div className="row-actions"><button className="secondary-button" disabled={followUpSaving || followUpEditing} onClick={() => onEdit(question)}><Pencil size={15} />编辑</button><button className="icon-button danger" disabled={followUpSaving || followUpEditing} title="删除面试题" onClick={() => void onDelete(question.id)}><Trash2 size={15} /></button></div>}
       </div>
       <div className="document-meta">
         <span className={`difficulty ${question.difficulty.toLowerCase()}`}>{difficultyLabel(question.difficulty)}</span>
@@ -594,7 +605,7 @@ function QuestionDetail({ question, onBack, onEdit, onDelete, onSaveFollowUps }:
       <article id="question-content" role="tabpanel" aria-labelledby={view === "preview" ? "question-preview-tab" : "question-raw-tab"} className="document-content question-detail-content">
         {sections.map(({ label, content }) => <section className="question-content-section" key={label}><h3>{label}</h3>{view === "preview" ? <MarkdownPreview markdown={content} /> : <div className="question-raw-content">{content}</div>}</section>)}
       </article>
-      <FollowUpCollection value={question.followUpQuestions} view={view}
+      <FollowUpCollection value={question.followUpQuestions} view={view} readOnly={!editable(question)}
         onChange={async (value) => { await onSaveFollowUps(question.id, value); }}
         onEditingChange={setFollowUpEditing} onBusyChange={setFollowUpSaving} />
     </section>
@@ -602,9 +613,10 @@ function QuestionDetail({ question, onBack, onEdit, onDelete, onSaveFollowUps }:
 }
 
 /** 追问以独立问答展示，仅在添加或编辑时出现输入框。 */
-function FollowUpCollection({ value, onChange, view = "preview", onEditingChange, onBusyChange }: {
+function FollowUpCollection({ value, onChange, view = "preview", onEditingChange, onBusyChange, readOnly = false }: {
   value?: string; onChange: (value: string) => void | Promise<void>; view?: "preview" | "raw";
   onEditingChange?: (editing: boolean) => void; onBusyChange?: (busy: boolean) => void;
+  readOnly?: boolean;
 }) {
   const items = useMemo(() => parseFollowUps(value), [value]);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
@@ -637,12 +649,12 @@ function FollowUpCollection({ value, onChange, view = "preview", onEditingChange
   return <section className="question-follow-ups" aria-label="追问面试题">
     <div className="follow-up-toolbar">
       <h3>追问面试题{items.length > 0 && <small>{items.length}</small>}</h3>
-      <div className="row-actions"><span className="muted follow-up-save-state" role="status">{message}</span><button type="button" className="icon-button follow-up-add" title="添加追问" aria-label="添加追问" aria-expanded={editingIndex === -1} disabled={busy} onClick={() => edit(-1)}><Plus size={17} /></button></div>
+      {!readOnly && <div className="row-actions"><span className="muted follow-up-save-state" role="status">{message}</span><button type="button" className="icon-button follow-up-add" title="添加追问" aria-label="添加追问" aria-expanded={editingIndex === -1} disabled={busy} onClick={() => edit(-1)}><Plus size={17} /></button></div>}
     </div>
     {error && <div className="alert error" role="alert"><AlertTriangle size={16} />{error}</div>}
     <div className="follow-up-items">{items.map((item, index) => <section className="follow-up-item" key={index}>
       {editingIndex === index ? <FollowUpForm value={item} saving={saving} onSave={saveItem} onCancel={() => edit(null)} /> : <>
-        <div className="follow-up-item-heading"><span>追问 {index + 1}</span><div className="row-actions"><button type="button" className="icon-button" title={`编辑追问 ${index + 1}`} aria-label={`编辑追问 ${index + 1}`} disabled={busy} onClick={() => edit(index)}><Pencil size={14} /></button><button type="button" className="icon-button danger" title={`删除追问 ${index + 1}`} aria-label={`删除追问 ${index + 1}`} disabled={busy} onClick={() => { if (window.confirm("确认删除这条追问及其回答？")) void save(items.filter((_, itemIndex) => itemIndex !== index), "追问已删除"); }}><Trash2 size={14} /></button></div></div>
+        <div className="follow-up-item-heading"><span>追问 {index + 1}</span>{!readOnly && <div className="row-actions"><button type="button" className="icon-button" title={`编辑追问 ${index + 1}`} aria-label={`编辑追问 ${index + 1}`} disabled={busy} onClick={() => edit(index)}><Pencil size={14} /></button><button type="button" className="icon-button danger" title={`删除追问 ${index + 1}`} aria-label={`删除追问 ${index + 1}`} disabled={busy} onClick={() => { if (window.confirm("确认删除这条追问及其回答？")) void save(items.filter((_, itemIndex) => itemIndex !== index), "追问已删除"); }}><Trash2 size={14} /></button></div>}</div>
         <div className="follow-up-question">{view === "preview" ? <MarkdownPreview markdown={item.question} /> : <div className="question-raw-content">{item.question}</div>}</div>
         <div className="follow-up-answer"><h4>回答</h4>{view === "preview" ? <MarkdownPreview markdown={item.answer || "暂无回答"} /> : <div className="question-raw-content">{item.answer || "暂无回答"}</div>}</div>
       </>}
@@ -704,10 +716,10 @@ function DocumentsPage({ documents, selected, restoring = false, onSelect, onImp
             </div>
             <div className="document-card-side">
               <span className={`status-chip ${document.status.toLowerCase()}`}>{documentStatusLabel(document.status)}</span>
-              <div className="row-actions">
+              {editable(document) && <div className="row-actions">
                 <button className="icon-button" title="编辑" onClick={(event) => { event.stopPropagation(); onEdit(document); }}><Pencil size={15} /></button>
                 <button className="icon-button danger" title="删除资料" onClick={(event) => { event.stopPropagation(); void onDelete(document.id); }}><Trash2 size={15} /></button>
-              </div>
+              </div>}
             </div>
           </div>
         ))}
@@ -750,7 +762,7 @@ function DocumentDetail({ document, onBack, onEdit, onReindex, onDelete, onQuest
       <button className="back-button" onClick={onBack}><ArrowLeft size={16} />返回资料库</button>
       <div className="detail-header">
         <div><p className="eyebrow">DOCUMENT DETAIL</p><h2>{document.title}</h2><p>{document.moduleName ?? "未分类"} · {document.sourceType} · 更新于 {formatDate(document.updatedAt)}</p></div>
-        <div className="row-actions"><button className="secondary-button" onClick={() => void generateQuestions()} disabled={generationLoading}><Sparkles size={15} />{generationLoading ? "生成中" : "生成面经"}</button><button className="secondary-button" onClick={() => void onReindex(document.id)}><RefreshCw size={15} />重新索引</button><button className="secondary-button" onClick={() => onEdit(document)}><Pencil size={15} />编辑</button><button className="icon-button danger" onClick={() => void onDelete(document.id)}><Trash2 size={15} /></button></div>
+        <div className="row-actions"><button className="secondary-button" onClick={() => void generateQuestions()} disabled={generationLoading}><Sparkles size={15} />{generationLoading ? "生成中" : "生成面经"}</button>{editable(document) && <><button className="secondary-button" onClick={() => void onReindex(document.id)}><RefreshCw size={15} />重新索引</button><button className="secondary-button" onClick={() => onEdit(document)}><Pencil size={15} />编辑</button><button className="icon-button danger" onClick={() => void onDelete(document.id)}><Trash2 size={15} /></button></>}</div>
       </div>
       <div className="document-meta">
         <span className={`status-chip ${document.status.toLowerCase()}`}>{documentStatusLabel(document.status)}</span>
@@ -810,17 +822,18 @@ function GeneratedQuestionsModal({ document, questions, onClose, onSaved }: {
 
 /** 标签管理页面。 */
 function TagsPage({ tags, onEdit, onNew, onDelete }: { tags: TagItem[]; onEdit: (tag: TagItem) => void; onNew: () => void; onDelete: (id: string) => Promise<void> }) {
-  return <section className="page-section"><div className="section-heading"><div><p className="eyebrow">TAXONOMY</p><h2>标签管理</h2><p>用标签组织面试题和资料，后续检索会复用这些关系。</p></div><button className="primary-button" onClick={onNew}><Plus size={16} />新建标签</button></div><div className="tag-management">{tags.length === 0 ? <EmptyState icon={<Tag size={19} />} title="还没有标签" action="新建标签" onClick={onNew} /> : tags.map((tag) => <div className="tag-management-row" key={tag.id}><span className="color-swatch" style={{ backgroundColor: tag.color ?? "#0f766e" }} /><div className="row-main"><strong>{tag.name}</strong><span>使用 {tag.usageCount} 次</span></div><div className="row-actions"><button className="icon-button" onClick={() => onEdit(tag)}><Pencil size={15} /></button><button className="icon-button danger" onClick={() => void onDelete(tag.id)}><Trash2 size={15} /></button></div></div>)}</div></section>;
+  return <section className="page-section"><div className="section-heading"><div><p className="eyebrow">TAXONOMY</p><h2>标签管理</h2></div><button className="primary-button" onClick={onNew}><Plus size={16} />新建标签</button></div><div className="tag-management">{tags.length === 0 ? <EmptyState icon={<Tag size={19} />} title="还没有标签" action="新建标签" onClick={onNew} /> : tags.map((tag) => <div className="tag-management-row" key={tag.id}><span className="color-swatch" style={{ backgroundColor: tag.color ?? "#0f766e" }} /><div className="row-main"><strong>{tag.name}</strong><span>{tag.ownership?.creatorName} · 使用 {tag.usageCount} 次</span></div>{editable(tag) && <div className="row-actions"><button className="icon-button" title="编辑标签" onClick={() => onEdit(tag)}><Pencil size={15} /></button><button className="icon-button danger" title="删除标签" onClick={() => void onDelete(tag.id)}><Trash2 size={15} /></button></div>}</div>)}</div></section>;
 }
 
 /** 模块管理页面，支持创建、查看和删除模块。 */
 function ModulesPage({ modules, onReload, onDelete }: { modules: Module[]; onReload: () => Promise<void>; onDelete: (id: string) => Promise<void> }) {
   const [name, setName] = useState(""); const [description, setDescription] = useState(""); const [saving, setSaving] = useState(false); const [error, setError] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
   const create = async (event: FormEvent) => {
     event.preventDefault(); setSaving(true); setError("");
-    try { await api("/modules", { method: "POST", body: JSON.stringify({ name, description }) }); setName(""); setDescription(""); await onReload(); } catch (requestError) { setError(requestError instanceof Error ? requestError.message : "保存模块失败"); } finally { setSaving(false); }
+    try { await api(editing ? `/modules/${editing}` : "/modules", { method: editing ? "PATCH" : "POST", body: JSON.stringify({ name, description }) }); setName(""); setDescription(""); setEditing(null); await onReload(); } catch (requestError) { setError(requestError instanceof Error ? requestError.message : "保存模块失败"); } finally { setSaving(false); }
   };
-  return <section className="page-section"><div className="section-heading"><div><p className="eyebrow">WORKSPACE MODULES</p><h2>模块管理</h2><p>模块是资料和面试题的一级组织边界。</p></div></div><div className="two-column"><form className="form-panel" onSubmit={(event) => void create(event)}><div className="panel-heading"><h3>新建模块</h3></div><Field label="名称" value={name} onChange={setName} required /><label className="field"><span>描述</span><textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={4} /></label>{error && <div className="alert error"><AlertTriangle size={16} />{error}</div>}<button className="primary-button" disabled={saving}><Check size={16} />{saving ? "保存中" : "保存模块"}</button></form><div className="list-panel">{modules.length === 0 ? <EmptyState icon={<Database size={19} />} title="还没有模块" /> : modules.map((module) => <div className="module-row" key={module.id}><div className="row-icon"><Database size={16} /></div><div className="row-main"><strong>{module.name}</strong><span>{module.description || "暂无描述"}</span></div><span className="status-chip active">{module.status}</span><button className="icon-button danger" title="删除模块" onClick={() => void onDelete(module.id)}><Trash2 size={15} /></button></div>)}</div></div></section>;
+  return <section className="page-section"><div className="section-heading"><div><p className="eyebrow">WORKSPACE MODULES</p><h2>模块管理</h2></div></div><div className="two-column"><form className="form-panel" onSubmit={(event) => void create(event)}><div className="panel-heading"><h3>{editing ? "编辑模块" : "新建模块"}</h3>{editing && <button type="button" className="icon-button" title="取消编辑" onClick={() => { setEditing(null); setName(""); setDescription(""); }}><X size={16} /></button>}</div><Field label="名称" value={name} onChange={setName} required /><label className="field"><span>描述</span><textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={4} /></label>{error && <div className="alert error"><AlertTriangle size={16} />{error}</div>}<button className="primary-button" disabled={saving}><Check size={16} />{saving ? "保存中" : "保存模块"}</button></form><div className="list-panel">{modules.length === 0 ? <EmptyState icon={<Database size={19} />} title="还没有模块" /> : modules.map((module) => <div className="module-row" key={module.id}><div className="row-icon"><Database size={16} /></div><div className="row-main"><strong>{module.name}</strong><span>{module.ownership?.creatorName} · {module.description || "暂无描述"}</span></div><span className="status-chip active">{module.status}</span>{editable(module) && <div className="row-actions"><button className="icon-button" title="编辑模块" disabled={saving} onClick={() => { setEditing(module.id); setName(module.name); setDescription(module.description ?? ""); }}><Pencil size={15} /></button><button className="icon-button danger" title="删除模块" disabled={saving} onClick={() => void onDelete(module.id)}><Trash2 size={15} /></button></div>}</div>)}</div></div></section>;
 }
 
 /** 首页最近面试题行。 */

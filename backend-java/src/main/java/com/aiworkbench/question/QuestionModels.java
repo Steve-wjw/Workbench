@@ -63,7 +63,15 @@ public final class QuestionModels {
             /** 创建时间。 */
             OffsetDateTime createdAt,
             /** 最后更新时间。 */
-            OffsetDateTime updatedAt) {
+            OffsetDateTime updatedAt,
+            com.aiworkbench.auth.DataAccess.Ownership ownership) {
+        public QuestionResponse(Long id, UUID moduleId, String moduleName, String question, String answer,
+                                String detailedAnswer, String followUpQuestions, String difficulty,
+                                String masteryStatus, String sourceType, List<TagModels.TagResponse> tags,
+                                OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+            this(id, moduleId, moduleName, question, answer, detailedAnswer, followUpQuestions, difficulty,
+                    masteryStatus, sourceType, tags, createdAt, updatedAt, null);
+        }
     }
 
     /**

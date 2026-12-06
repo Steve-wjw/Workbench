@@ -31,4 +31,8 @@ psql "$DATABASE_URL" \
   --single-transaction \
   -f "$ROOT_DIR/infra/postgres/init/002-create-business-tables.sql"
 
-echo "Local PostgreSQL business tables and document indexing initialized."
+psql "$DATABASE_URL" \
+  -v ON_ERROR_STOP=1 \
+  -f "$ROOT_DIR/docs/V2/数据库迁移.sql"
+
+echo "Local PostgreSQL V2 schema initialized. Set WORKBENCH_INITIAL_ADMIN_PASSWORD before first startup."

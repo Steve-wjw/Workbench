@@ -137,7 +137,7 @@ public class QuestionService {
         if (moduleId != null && moduleRepository.findById(moduleId) == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "MODULE_NOT_FOUND", "所属模块不存在");
         }
-        if (tagIds != null && tagIds.stream().distinct().anyMatch(tagId -> !tagRepository.exists(tagId))) {
+        if (tagIds != null && tagIds.stream().distinct().anyMatch(tagId -> tagId == null || !tagRepository.exists(tagId))) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "TAG_NOT_FOUND", "关联标签不存在");
         }
     }

@@ -1,0 +1,105 @@
+name: workbench
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-workbench}
+      POSTGRES_USER: ${POSTGRES_USER:-workbench_owner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set database owner password}
+      APP_DB_USER: ${APP_DB_USER:-workbench_app}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set application database password}
+      WORKER_DB_USER: ${WORKER_DB_USER:-workbench_worker}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:?Set worker database password}
+    volumes:
+      - database-data:/var/lib/postgresql/data
+      - ./infra/postgres/init/001-create-schemas.sql:/docker-entrypoint-initdb.d/001.sql:ro
+      - ./infra/postgres/init/002-create-business-tables.sql:/docker-entrypoint-initdb.d/002.sql:ro
+      - ./docs/V2/数据库迁移.sql:/docker-entrypoint-initdb.d/003.sql:ro
+      - ./docs/V2/生产数据库授权.sql:/准备/生产数据库授权.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *logging
+  api:
+    build:
+      context: .
+      dockerfile: docs/V2/后端镜像构建文件
+    restart: unless-stopped
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      SERVER_PORT: 8080
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-workbench}
+      SPRING_DATASOURCE_USERNAME: ${APP_DB_USER:-workbench_app}
+      SPRING_DATASOURCE_PASSWORD: ${APP_DB_PASSWORD:?Set application database password}
+      WORKBENCH_DATA_DIR: /app/data
+      PYTHON_RAG_BASE_URL: http://rag:8000
+      WORKBENCH_SECURE_COOKIE: ${WORKBENCH_SECURE_COOKIE:-true}
+      WORKBENCH_REGISTRATION_ENABLED: ${WORKBENCH_REGISTRATION_ENABLED:-false}
+      WORKBENCH_ALLOWED_ORIGINS: ${WORKBENCH_ALLOWED_ORIGINS:?Set public HTTPS origin}
+      WORKBENCH_SESSION_HOURS: ${WORKBENCH_SESSION_HOURS:-12}
+      WORKBENCH_INITIAL_ADMIN_PASSWORD: ${WORKBENCH_INITIAL_ADMIN_PASSWORD:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      DEEPSEEK_CHAT_MODEL: ${DEEPSEEK_CHAT_MODEL:-deepseek-chat}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+    volumes:
+      - document-data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+      rag:
+        condition: service_healthy
+    logging: *logging
+  rag:
+    build:
+      context: .
+      dockerfile: docs/V2/索引镜像构建文件
+    restart: unless-stopped
+    environment: &rag-environment
+      WORKBENCH_ENV: production
+      DATABASE_URL: postgresql://${WORKER_DB_USER:-workbench_worker}:${WORKER_DB_PASSWORD:?Set worker database password}@db:5432/${POSTGRES_DB:-workbench}
+      RAG_INTERNAL_TOKEN: ${RAG_INTERNAL_TOKEN:?Set internal service secret}
+      EMBEDDING_MODEL: BAAI/bge-m3
+      EMBEDDING_DIMENSION: 1024
+      RAG_CHUNK_MAX_TOKENS: ${RAG_CHUNK_MAX_TOKENS:-420}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logging
+  worker:
+    build:
+      context: .
+      dockerfile: docs/V2/索引镜像构建文件
+    command: ["python", "-m", "app.worker"]
+    restart: unless-stopped
+    environment: *rag-environment
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logging
+  web:
+    build:
+      context: .
+      dockerfile: docs/V2/前端镜像构建文件
+    ports:
+      - "127.0.0.1:${WEB_LOCAL_PORT:-8088}:8080"
+    restart: unless-stopped
+    depends_on:
+      - api
+    logging: *logging
+volumes:
+  database-data:
+  document-data:

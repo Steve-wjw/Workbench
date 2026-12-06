@@ -90,6 +90,7 @@ class DocumentServiceTest {
 
     /** 仅实现本组测试需要的仓库操作，避免测试写入本地学习资料。 */
     private static class RecordingRepository extends DocumentRepository {
+        @Override public void requireWrite(UUID id) {}
 
         /** 当前资料 ID。 */
         private final UUID id = UUID.randomUUID();

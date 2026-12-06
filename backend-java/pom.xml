@@ -13,7 +13,7 @@
 
     <groupId>com.aiworkbench</groupId>
     <artifactId>workbench-api</artifactId>
-    <version>1.0.0</version>
+    <version>2.0.0</version>
     <name>workbench-api</name>
     <description>Personal AI Workbench core API</description>
 
@@ -22,6 +22,15 @@
     </properties>
 
     <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-test</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>

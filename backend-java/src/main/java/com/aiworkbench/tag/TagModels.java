@@ -40,7 +40,12 @@ public final class TagModels {
             /** 创建时间。 */
             OffsetDateTime createdAt,
             /** 最后更新时间。 */
-            OffsetDateTime updatedAt) {
+            OffsetDateTime updatedAt,
+            com.aiworkbench.auth.DataAccess.Ownership ownership) {
+        public TagResponse(UUID id, String name, UUID parentId, String color, long usageCount,
+                           OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+            this(id, name, parentId, color, usageCount, createdAt, updatedAt, null);
+        }
     }
 
     /**

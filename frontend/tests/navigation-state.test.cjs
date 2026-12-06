@@ -101,10 +101,12 @@ test("only navigation metadata is persisted, never document text or form drafts"
 test("fresh App mounts render the saved module instead of the homepage", () => {
   const sessionStorage = storage();
   const navigation = load("navigationState.ts", { window: { sessionStorage } });
-  const { default: App } = load("App.tsx", { window: { sessionStorage } });
+  const { default: App, AuthContext } = load("App.tsx", { window: { sessionStorage } }, 'export { AuthContext } from "./Auth";');
   for (const [view, title] of [["questions", "AI 面经"], ["documents", "资料库"], ["github", "GitHub"], ["news", "AI 热点"], ["tags", "标签管理"], ["modules", "模块管理"]]) {
     navigation.saveNavigationState({ ...home, view });
-    const html = renderToStaticMarkup(React.createElement(App));
+    const html = renderToStaticMarkup(React.createElement(AuthContext.Provider, {
+      value: { user: { id: 1, displayName: "Admin", role: "ADMIN" }, logout: async () => {} },
+    }, React.createElement(App)));
     assert.ok(html.includes(`<h1>${title}</h1>`));
     assert.doesNotMatch(html, /<h1>首页<\/h1>/);
   }

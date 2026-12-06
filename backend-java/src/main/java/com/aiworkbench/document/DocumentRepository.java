@@ -13,6 +13,8 @@ import com.aiworkbench.common.PageRequest;
 import com.aiworkbench.common.PageResponse;
 import com.aiworkbench.tag.TagModels;
 import com.aiworkbench.tag.TagRepository;
+import com.aiworkbench.auth.CurrentUser;
+import com.aiworkbench.auth.DataAccess;
 
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -65,12 +67,12 @@ public class DocumentRepository {
                 .addValue("limit", pageRequest.size())
                 .addValue("offset", pageRequest.offset());
         List<DocumentModels.DocumentResponse> items = jdbc.query("""
-                SELECT d.id, d.module_id, m.name AS module_name, d.title, d.content, d.normalized_content,
+                SELECT %s d.id, d.module_id, m.name AS module_name, d.title, d.content, d.normalized_content,
                        d.source_type, d.source_name, d.source_path, d.content_hash,
                        d.status, d.index_error, d.indexed_at, d.created_at, d.updated_at
                 FROM core.documents d
-                LEFT JOIN core.modules m ON m.id = d.module_id
-                WHERE (:keyword = '' OR d.title ILIKE :likeKeyword OR d.content ILIKE :likeKeyword
+                LEFT JOIN core.modules m ON m.id = d.module_id AND %s
+                WHERE %s AND (:keyword = '' OR d.title ILIKE :likeKeyword OR d.content ILIKE :likeKeyword
                        OR COALESCE(d.normalized_content, '') ILIKE :likeKeyword)
                   AND (CAST(:moduleId AS uuid) IS NULL OR d.module_id = CAST(:moduleId AS uuid))
                   AND (CAST(:status AS varchar) IS NULL OR d.status = CAST(:status AS varchar))
@@ -80,11 +82,11 @@ public class DocumentRepository {
                   ))
                 ORDER BY d.updated_at DESC
                 LIMIT :limit OFFSET :offset
-                """, params, rowMapper());
+                """.formatted(DataAccess.columns("d"), DataAccess.visible("m"), DataAccess.visible("d")), params, rowMapper());
         Long total = jdbc.queryForObject("""
                 SELECT COUNT(*)
                 FROM core.documents d
-                WHERE (:keyword = '' OR d.title ILIKE :likeKeyword OR d.content ILIKE :likeKeyword
+                WHERE %s AND (:keyword = '' OR d.title ILIKE :likeKeyword OR d.content ILIKE :likeKeyword
                        OR COALESCE(d.normalized_content, '') ILIKE :likeKeyword)
                   AND (CAST(:moduleId AS uuid) IS NULL OR d.module_id = CAST(:moduleId AS uuid))
                   AND (CAST(:status AS varchar) IS NULL OR d.status = CAST(:status AS varchar))
@@ -92,7 +94,7 @@ public class DocumentRepository {
                       SELECT 1 FROM core.document_tags dt_filter
                       WHERE dt_filter.document_id = d.id AND dt_filter.tag_id = CAST(:tagId AS uuid)
                   ))
-                """, params, Long.class);
+                """.formatted(DataAccess.visible("d")), params, Long.class);
         return new PageResponse<>(
                 items.stream().map(this::withTags).toList(),
                 pageRequest.page(),
@@ -108,13 +110,13 @@ public class DocumentRepository {
      */
     public DocumentModels.DocumentResponse findById(UUID id) {
         List<DocumentModels.DocumentResponse> results = jdbc.query("""
-                SELECT d.id, d.module_id, m.name AS module_name, d.title, d.content, d.normalized_content,
+                SELECT %s d.id, d.module_id, m.name AS module_name, d.title, d.content, d.normalized_content,
                        d.source_type, d.source_name, d.source_path, d.content_hash,
                        d.status, d.index_error, d.indexed_at, d.created_at, d.updated_at
                 FROM core.documents d
-                LEFT JOIN core.modules m ON m.id = d.module_id
-                WHERE d.id = :id
-                """, Map.of("id", id), rowMapper());
+                LEFT JOIN core.modules m ON m.id = d.module_id AND %s
+                WHERE d.id = :id AND %s
+                """.formatted(DataAccess.columns("d"), DataAccess.visible("m"), DataAccess.visible("d")), Map.of("id", id), rowMapper());
         return results.isEmpty() ? null : withTags(results.getFirst());
     }
 
@@ -126,15 +128,15 @@ public class DocumentRepository {
      */
     public DocumentModels.DocumentResponse findByContentHash(String contentHash) {
         List<DocumentModels.DocumentResponse> results = jdbc.query("""
-                SELECT d.id, d.module_id, m.name AS module_name, d.title, d.content, d.normalized_content,
+                SELECT %s d.id, d.module_id, m.name AS module_name, d.title, d.content, d.normalized_content,
                        d.source_type, d.source_name, d.source_path, d.content_hash,
                        d.status, d.index_error, d.indexed_at, d.created_at, d.updated_at
                 FROM core.documents d
-                LEFT JOIN core.modules m ON m.id = d.module_id
-                WHERE d.content_hash = :contentHash AND d.status <> 'ARCHIVED'
+                LEFT JOIN core.modules m ON m.id = d.module_id AND %s
+                WHERE d.content_hash = :contentHash AND d.status <> 'ARCHIVED' AND %s
                 ORDER BY d.updated_at DESC
                 LIMIT 1
-                """, Map.of("contentHash", contentHash), rowMapper());
+                """.formatted(DataAccess.columns("d"), DataAccess.visible("m"), DataAccess.visible("d")), Map.of("contentHash", contentHash), rowMapper());
         return results.isEmpty() ? null : withTags(results.getFirst());
     }
 
@@ -152,12 +154,13 @@ public class DocumentRepository {
         jdbc.update("""
                 INSERT INTO core.documents
                     (id, module_id, title, content, normalized_content, source_type, source_name, source_path,
-                     content_hash, status)
+                     content_hash, status, created_by, owner_id)
                 VALUES
                     (:id, :moduleId, :title, :content, :normalizedContent, :sourceType, :sourceName, :sourcePath,
-                     :contentHash, :status)
+                     :contentHash, :status, :actor, :actor)
                 """, new MapSqlParameterSource()
                 .addValue("id", id)
+                .addValue("actor", CurrentUser.get().id())
                 .addValue("moduleId", request.moduleId())
                 .addValue("title", request.title().trim())
                 .addValue("content", request.content())
@@ -183,6 +186,7 @@ public class DocumentRepository {
             UUID id,
             DocumentModels.UpdateDocumentRequest request,
             String contentHash) {
+        requireWrite(id);
         jdbc.update("""
                 UPDATE core.documents
                 SET module_id = COALESCE(:moduleId, module_id),
@@ -193,8 +197,8 @@ public class DocumentRepository {
                     source_name = COALESCE(:sourceName, source_name),
                     source_path = COALESCE(:sourcePath, source_path),
                     content_hash = COALESCE(:contentHash, content_hash),
-                    index_error = CASE WHEN :content IS NULL THEN index_error ELSE NULL END,
-                    indexed_at = CASE WHEN :content IS NULL THEN indexed_at ELSE NULL END,
+                    index_error = CASE WHEN CAST(:content AS text) IS NULL THEN index_error ELSE NULL END,
+                    indexed_at = CASE WHEN CAST(:content AS text) IS NULL THEN indexed_at ELSE NULL END,
                     status = COALESCE(:status, status),
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = :id
@@ -224,10 +228,15 @@ public class DocumentRepository {
      * @return 是否删除成功
      */
     public boolean delete(UUID id) {
+        requireWrite(id);
         jdbc.update(
                 "DELETE FROM core.index_jobs WHERE resource_type = 'DOCUMENT' AND resource_id = :id",
                 Map.of("id", id));
         return jdbc.update("DELETE FROM core.documents WHERE id = :id", Map.of("id", id)) > 0;
+    }
+
+    public void requireWrite(UUID id) {
+        DataAccess.requireWrite(jdbc, "documents", id);
     }
 
     /**
@@ -238,6 +247,7 @@ public class DocumentRepository {
      * @param errorMessage 错误信息
      */
     public void updateIndexStatus(UUID id, String status, String errorMessage) {
+        requireWrite(id);
         jdbc.update("""
                 UPDATE core.documents
                 SET status = :status,
@@ -259,6 +269,7 @@ public class DocumentRepository {
      * @return 新建任务
      */
     public DocumentModels.IndexJobResponse createIndexJob(UUID documentId, boolean forceRebuild) {
+        requireWrite(documentId);
         DocumentModels.IndexJobResponse activeJob = findActiveIndexJob(documentId);
         if (activeJob != null) {
             return activeJob;
@@ -394,7 +405,8 @@ public class DocumentRepository {
                 document.indexedAt(),
                 tagRepository.findByIds(ids),
                 document.createdAt(),
-                document.updatedAt());
+                document.updatedAt(),
+                document.ownership());
     }
 
     /** 返回资料行映射器。 */
@@ -427,7 +439,8 @@ public class DocumentRepository {
                 resultSet.getObject("indexed_at", OffsetDateTime.class),
                 List.<TagModels.TagResponse>of(),
                 resultSet.getObject("created_at", OffsetDateTime.class),
-                resultSet.getObject("updated_at", OffsetDateTime.class));
+                resultSet.getObject("updated_at", OffsetDateTime.class),
+                DataAccess.ownership(resultSet));
     }
 
     /**

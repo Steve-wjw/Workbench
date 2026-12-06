@@ -1,5 +1,7 @@
 server:
   port: ${SERVER_PORT:8080}
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  forward-headers-strategy: framework
 
 spring:
   application:
@@ -21,6 +23,12 @@ management:
         include: health,info
 
 workbench:
+  auth:
+    secure-cookie: ${WORKBENCH_SECURE_COOKIE:false}
+    registration-enabled: ${WORKBENCH_REGISTRATION_ENABLED:true}
+    session-hours: ${WORKBENCH_SESSION_HOURS:12}
+    allowed-origins: ${WORKBENCH_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+    initial-admin-password: ${WORKBENCH_INITIAL_ADMIN_PASSWORD:}
   data-dir: ${WORKBENCH_DATA_DIR:./data}
   python-rag-base-url: ${PYTHON_RAG_BASE_URL:http://localhost:8000}
   github:

@@ -54,7 +54,13 @@ public class TagService {
         if (normalized.isBlank()) {
             return java.util.List.of();
         }
-        return repository.findPage(null, PageRequest.of(0, 1000)).items().stream()
+        var candidates = new java.util.ArrayList<TagModels.TagResponse>();
+        for (int page = 0; ; page++) {
+            var result = repository.findPage(null, PageRequest.of(page, 100));
+            candidates.addAll(result.items());
+            if (result.items().isEmpty() || candidates.size() >= result.total()) break;
+        }
+        return candidates.stream()
                 .map(tag -> new ScoredTag(tag, occurrences(normalized, tag.name().toLowerCase(Locale.ROOT))))
                 .filter(item -> item.score() > 0)
                 .sorted(Comparator.comparingInt(ScoredTag::score).reversed()

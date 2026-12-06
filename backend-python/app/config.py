@@ -8,6 +8,8 @@ class Settings(BaseSettings):
 
     # Database and local storage settings.
     database_url: str = ""
+    workbench_env: str = "local"
+    rag_internal_token: str = ""
 
     # Offline hash embeddings, not an external model or network service.
     embedding_model: str = "BAAI/bge-m3"

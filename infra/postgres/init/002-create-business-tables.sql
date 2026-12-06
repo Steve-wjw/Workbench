@@ -162,10 +162,16 @@ CREATE TABLE IF NOT EXISTS core.github_projects (
     CONSTRAINT github_projects_counts_check CHECK (stars >= 0 AND forks >= 0)
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS github_projects_category_name_key
-    ON core.github_projects (category, lower(full_name));
-CREATE UNIQUE INDEX IF NOT EXISTS github_projects_category_remote_key
-    ON core.github_projects (category, github_repo_id) WHERE github_repo_id IS NOT NULL;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = 'core' AND table_name = 'github_projects' AND column_name = 'created_by') THEN
+        CREATE UNIQUE INDEX IF NOT EXISTS github_projects_category_name_key
+            ON core.github_projects (category, lower(full_name));
+        CREATE UNIQUE INDEX IF NOT EXISTS github_projects_category_remote_key
+            ON core.github_projects (category, github_repo_id) WHERE github_repo_id IS NOT NULL;
+    END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS github_projects_category_id_idx ON core.github_projects (category, id DESC);
 
 CREATE TABLE IF NOT EXISTS rag.document_chunks (

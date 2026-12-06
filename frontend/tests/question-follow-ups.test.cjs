@@ -26,6 +26,7 @@ const { QuestionsPage, QuestionRow, QuestionDetail, QuestionModal, MarkdownPrevi
 const titles = (markdown) => Array.from(extractFollowUpTitles(markdown));
 const markdown = "## 为什么选择 RAG？\n追问答案不应出现在列表\n### 答案细节\n解释\n## 如何评估效果？\n补充内容";
 const question = {
+  ownership: { canEdit: true, canDelete: true },
   id: "1", question: "什么是 RAG？", answer: "主问题答案不应出现在列表",
   followUpQuestions: markdown, difficulty: "MEDIUM", masteryStatus: "LEARNING", sourceType: "MANUAL",
   tags: [], updatedAt: "2026-11-04T08:00:00Z",

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -32,10 +32,10 @@ function sql(source, allowFailure = false) {
 
 const scalar = (source) => sql(source).stdout.trim();
 const rows = (source) => JSON.parse(scalar(`SELECT COALESCE(json_agg(row_to_json(result)), '[]'::json) FROM (${source}) result;`));
-const migration = readFileSync(path.join(root, "docs/SQL/面试题自增主键迁移.sql"), "utf8");
-const sourceMigration = readFileSync(path.join(root, "docs/SQL/面试题创建来源迁移.sql"), "utf8");
-const referencesCheck = readFileSync(path.join(root, "docs/SQL/检查面试题外键引用.sql"), "utf8");
-const batchImport = readFileSync(path.join(root, "docs/SQL/导入Agent面试题第一批.sql"), "utf8");
+const migration = readFileSync(path.join(root, "docs/V1/SQL/面试题自增主键迁移.sql"), "utf8");
+const sourceMigration = readFileSync(path.join(root, "docs/V1/SQL/面试题创建来源迁移.sql"), "utf8");
+const referencesCheck = readFileSync(path.join(root, "docs/V1/SQL/检查面试题外键引用.sql"), "utf8");
+const batchImport = readFileSync(path.join(root, "docs/V1/SQL/导入Agent面试题第一批.sql"), "utf8");
 const allSchema = readFileSync(path.join(root, "infra/postgres/init/002-create-business-tables.sql"), "utf8");
 const schema = allSchema.slice(0, allSchema.indexOf("CREATE TABLE IF NOT EXISTS rag.document_chunks"));
 const legacySchema = schema
@@ -146,7 +146,7 @@ beforeEach(() => { sql("DROP SCHEMA IF EXISTS core CASCADE;"); });
 
 after(() => {
   if (started) run("pg_ctl", ["-D", data, "-m", "fast", "-w", "stop"]);
-  console.log(`Isolated PostgreSQL test files: ${temp}`);
+  rmSync(temp, { recursive: true, force: true });
 });
 
 test("migration replaces UUIDs with identity IDs while preserving all content and relationships", () => {

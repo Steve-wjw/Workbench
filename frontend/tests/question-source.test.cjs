@@ -5,11 +5,12 @@ const { test } = require("node:test");
 const vm = require("node:vm");
 const { buildSync } = require("esbuild");
 const React = require("react");
+const { renderToStaticMarkup } = require("react-dom/server");
 
 const root = path.resolve(__dirname, "..");
 const result = buildSync({
   stdin: {
-    contents: `${readFileSync(path.join(root, "src/App.tsx"), "utf8")}\nexport { QuestionModal, GeneratedQuestionsModal };`,
+    contents: `${readFileSync(path.join(root, "src/App.tsx"), "utf8")}\nexport { QuestionModal, GeneratedQuestionsModal, QuestionsPage };`,
     resolveDir: path.join(root, "src"), loader: "tsx",
   },
   bundle: true, write: false, platform: "node", format: "cjs",
@@ -19,17 +20,27 @@ const result = buildSync({
 // Exercise the real save handlers with initial hook values, without a DOM or live API.
 function loadModals() {
   const requests = [];
-  const hookReact = { ...React, useState: (value) => [typeof value === "function" ? value() : value, () => {}] };
+  const states = [];
+  let cursor = 0;
+  const hookReact = { ...React, useMemo: (factory) => factory(), useState: (value) => {
+    const index = cursor++;
+    if (!(index in states)) states[index] = typeof value === "function" ? value() : value;
+    return [states[index], (next) => { states[index] = typeof next === "function" ? next(states[index]) : next; }];
+  } };
   const module = { exports: {} };
   vm.runInNewContext(result.outputFiles[0].text, {
-    module, exports: module.exports, React: hookReact, FormData,
+    module, exports: module.exports, React: hookReact, FormData, Headers,
     require: (name) => name === "react" ? hookReact : require(name),
     fetch: async (url, options) => {
+      if (url.endsWith("/auth/csrf")) return { ok: true, json: async () => ({ token: "test", headerName: "X-XSRF-TOKEN" }) };
       requests.push({ url, method: options.method, body: JSON.parse(options.body) });
       return { ok: true, status: 201, json: async () => ({}) };
     },
   });
-  return { ...module.exports, requests };
+  return { ...module.exports, requests, renderQuestions: (props) => {
+    cursor = 0;
+    return module.exports.QuestionsPage(props);
+  } };
 }
 
 function findElement(element, predicate) {
@@ -90,4 +101,57 @@ test("every confirmed document-generated question is saved with DOCUMENT source"
     assert.equal(request.body.moduleId, "module-1");
     assert.deepEqual(request.body.tagIds, ["tag-1"]);
   }
+});
+
+const questionProps = {
+  modules: [], tags: [], selected: null, onSelect: noop, onNew: noop, onEdit: noop,
+  onDelete: noop, onSaveFollowUps: noop,
+  questions: [
+    { id: "1", question: "Manual question", answer: "Answer", sourceType: "MANUAL", difficulty: "EASY", masteryStatus: "NOT_STARTED", tags: [] },
+    { id: "2", question: "Generated question", answer: "Answer", sourceType: "DOCUMENT", difficulty: "MEDIUM", masteryStatus: "NOT_STARTED", tags: [] },
+    { id: "3", question: "Legacy question", answer: "Answer", difficulty: "EASY", masteryStatus: "NOT_STARTED", tags: [] },
+    { id: "4", question: "Null source question", answer: "Answer", sourceType: null, difficulty: "EASY", masteryStatus: "NOT_STARTED", tags: [] },
+  ],
+};
+
+test("source filter offers all sources and preserves the default unfiltered list", () => {
+  const { renderQuestions } = loadModals();
+  const element = renderQuestions(questionProps);
+  const source = findElement(element, (node) => node.type === "select" && node.props["aria-label"] === "面经来源");
+  assert.ok(source);
+  assert.equal(source.props.value, "");
+  assert.deepEqual(React.Children.toArray(source.props.children).map((option) => option.props.value), ["", "MANUAL", "DOCUMENT"]);
+  const html = renderToStaticMarkup(element);
+  for (const question of questionProps.questions) assert.ok(html.includes(question.question));
+});
+
+test("source filter defaults legacy records to manual and can be cleared", () => {
+  const { renderQuestions } = loadModals();
+  const selectSource = (value) => {
+    const element = renderQuestions(questionProps);
+    findElement(element, (node) => node.type === "select" && node.props["aria-label"] === "面经来源").props.onChange({ target: { value } });
+    return renderToStaticMarkup(renderQuestions(questionProps));
+  };
+  const manual = selectSource("MANUAL");
+  for (const title of ["Manual question", "Legacy question", "Null source question"]) assert.ok(manual.includes(title));
+  assert.ok(!manual.includes("Generated question"));
+  const generated = selectSource("DOCUMENT");
+  assert.ok(generated.includes("Generated question"));
+  for (const title of ["Manual question", "Legacy question", "Null source question"]) assert.ok(!generated.includes(title));
+  const all = selectSource("");
+  for (const question of questionProps.questions) assert.ok(all.includes(question.question));
+});
+
+test("source filter combines with existing difficulty and keyword filters", () => {
+  const { renderQuestions } = loadModals();
+  let element = renderQuestions(questionProps);
+  findElement(element, (node) => node.type === "select" && node.props["aria-label"] === "面经来源").props.onChange({ target: { value: "DOCUMENT" } });
+  element = renderQuestions(questionProps);
+  findElement(element, (node) => node.type === "select" && React.Children.toArray(node.props.children).some((option) => option.props.value === "EASY")).props.onChange({ target: { value: "EASY" } });
+  assert.match(renderToStaticMarkup(renderQuestions(questionProps)), /没有匹配的面试题/);
+  element = renderQuestions(questionProps);
+  findElement(element, (node) => node.type === "select" && React.Children.toArray(node.props.children).some((option) => option.props.value === "EASY")).props.onChange({ target: { value: "" } });
+  element = renderQuestions(questionProps);
+  findElement(element, (node) => node.type === "input" && node.props.placeholder === "搜索问题、答案或追问").props.onChange({ target: { value: "Manual" } });
+  assert.match(renderToStaticMarkup(renderQuestions(questionProps)), /没有匹配的面试题/);
 });

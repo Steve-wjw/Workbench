@@ -2,12 +2,25 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+import secrets
+
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 
 from app.indexing import parse_markdown, process_document_job
+from app.config import settings
 
-router = APIRouter(prefix="/internal/v1")
+
+def require_internal_token(x_internal_token: str = Header(default="")) -> None:
+    """Index writes are never exposed as an unauthenticated alternative to the Java API."""
+    if not settings.rag_internal_token:
+        if settings.workbench_env == "production":
+            raise HTTPException(status_code=503, detail="Internal authentication is not configured")
+        return
+    if not secrets.compare_digest(x_internal_token, settings.rag_internal_token):
+        raise HTTPException(status_code=401, detail="Internal authentication required")
+
+router = APIRouter(prefix="/internal/v1", dependencies=[Depends(require_internal_token)])
 
 
 class MarkdownParseRequest(BaseModel):
@@ -49,5 +62,5 @@ def index_documents(request: DocumentIndexRequest) -> dict[str, object]:
     except Exception as exception:
         raise HTTPException(
             status_code=500,
-            detail={"code": "DOCUMENT_INDEX_FAILED", "message": str(exception)},
+            detail={"code": "DOCUMENT_INDEX_FAILED", "message": "Document indexing failed"},
         ) from exception

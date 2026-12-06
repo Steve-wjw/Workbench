@@ -1,0 +1,7 @@
+**
+!backend-python/
+!backend-python/pyproject.toml
+!backend-python/app/
+!backend-python/app/**
+**/__pycache__/
+**/*.pyc

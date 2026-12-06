@@ -70,7 +70,15 @@ public final class DocumentModels {
             /** 创建时间。 */
             OffsetDateTime createdAt,
             /** 最后更新时间。 */
-            OffsetDateTime updatedAt) {
+            OffsetDateTime updatedAt,
+            com.aiworkbench.auth.DataAccess.Ownership ownership) {
+        public DocumentResponse(UUID id, UUID moduleId, String moduleName, String title, String content,
+                                String normalizedContent, String sourceType, String sourceName, String sourcePath,
+                                String contentHash, String status, String indexError, OffsetDateTime indexedAt,
+                                List<TagModels.TagResponse> tags, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+            this(id, moduleId, moduleName, title, content, normalizedContent, sourceType, sourceName, sourcePath,
+                    contentHash, status, indexError, indexedAt, tags, createdAt, updatedAt, null);
+        }
     }
 
     /**

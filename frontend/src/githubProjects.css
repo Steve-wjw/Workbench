@@ -1,8 +1,10 @@
-.github-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 20px; border-bottom: 1px solid var(--line); }
+.github-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 20px; }
 .github-category-tabs { margin: 0; border: 0; flex-shrink: 0; }
 .github-category-tabs button { min-width: 100px; height: 46px; justify-content: center; }
 .github-count { color: var(--muted); font-size: 11px; min-width: 18px; text-align: center; }
-.github-toolbar .search-field { width: 300px; max-width: 100%; margin-bottom: 10px; }
+.github-toolbar .search-field { width: 300px; min-width: 0; max-width: 100%; height: 46px; margin: 0; }
+.github-toolbar .search-field input { min-width: 0; }
+.github-list { border-top: 0; }
 .github-project-row { display: flex; align-items: center; gap: 16px; padding: 22px 0; border-bottom: 1px solid var(--line); }
 .github-project-row:first-child { padding-top: 10px; }
 .github-project-main { display: flex; align-items: flex-start; gap: 14px; flex: 1; min-width: 0; border: 0; padding: 0; background: transparent; text-align: left; }
