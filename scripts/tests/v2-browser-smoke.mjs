@@ -13,6 +13,7 @@ const shots = process.env.WORKBENCH_SCREENSHOT_DIR;
 if (shots) mkdirSync(shots, { recursive: true });
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
 const page = await context.newPage();
+page.setDefaultTimeout(10000);
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 let user = null;
@@ -24,6 +25,17 @@ const ownership = (own) => ({ createdBy: own ? 2 : 1, ownerId: own ? 2 : 1,
   creatorName: own ? "测试用户" : "系统管理员", creatorRole: own ? "USER" : "ADMIN",
   canEdit: own || user?.role === "ADMIN", canDelete: own || user?.role === "ADMIN" });
 const pageOf = (items) => ({ items, total: items.length, page: 0, size: 100 });
+const sourceDocument = {
+  id: "source", title: "MCP 学习资料", content: "MCP 让客户端与服务器交换工具描述。",
+  sourceType: "MANUAL", status: "INDEXED", tags: [], moduleId: "m", updatedAt: "2026-12-06T00:00:00Z",
+};
+const savedDocuments = [];
+const savedQuestions = [];
+const citation = { passageId: 1, startLine: 1, endLine: 1, text: sourceDocument.content };
+const drafts = ["模型草稿甲", "模型草稿乙"].map((question) => ({
+  question, answer: "基于原文的回答", detailedAnswer: "详细解释", difficulty: "EASY",
+  followUps: [{ question: "如何交换描述？", answer: "**根据原文回答**" }], citations: [citation],
+}));
 const questions = () => [
   { id: "1", question: "管理员共享面试题", answer: "**格式化答案**", tags: [], difficulty: "EASY", masteryStatus: "NOT_STARTED",
     sourceType: "MANUAL", followUpQuestions: '{"version":1,"items":[{"question":"补充追问","answer":"- 补充回答"}]}',
@@ -55,10 +67,35 @@ await context.route("**/api/v1/**", async (route) => {
   } else if (endpoint === "/health/live") payload = { service: "java-api", status: "UP" };
   else if (endpoint === "/modules") payload = pageOf([{ id: "m", name: "Agent", status: "ACTIVE", ownership: ownership(false) }]);
   else if (endpoint === "/tags") payload = pageOf([]);
-  else if (endpoint === "/documents") payload = pageOf([]);
+  else if (endpoint === "/tags/recommend" || endpoint === "/documents/source/jobs") payload = [];
+  else if (endpoint === "/documents" && request.method() === "POST") {
+    payload = { ...sourceDocument, ...request.postDataJSON(), id: "saved-note", ownership: ownership(true) };
+    savedDocuments.push(payload);
+    status = 201;
+  } else if (endpoint === "/documents") payload = pageOf([{ ...sourceDocument, ownership: ownership(false) }, ...savedDocuments]);
+  else if (endpoint === "/documents/assistant") {
+    const input = request.postDataJSON();
+    if (input.action === "ANSWER") {
+      assert.equal(input.documentId, sourceDocument.id);
+      payload = { questions: [], answer: { markdown: "**基于资料的答案**", citations: [citation] } };
+    } else {
+      assert.equal(input.action, "AUTO");
+      assert.equal(input.content, sourceDocument.content);
+      payload = { note: { title: "整理后的笔记", summary: "概要", markdown: "## 知识点\n\n工具描述" }, questions: drafts, partialContext: true };
+    }
+  } else if (endpoint === "/documents/source/generate-interview-questions") payload = { questions: drafts, partialContext: false };
   else if (endpoint === "/github-projects") payload = pageOf([]);
   else if (endpoint === "/github-projects/counts") payload = { personalDemo: 0, learning: 0 };
-  else if (endpoint === "/interview-questions") payload = pageOf(questions());
+  else if (endpoint === "/interview-questions/batch") {
+    const input = request.postDataJSON().questions;
+    assert.equal(input.length, 1);
+    assert.equal(input[0].question, "修改后的题目");
+    assert.equal(input[0].sourceType, "DOCUMENT");
+    assert.match(input[0].followUpQuestions, /如何交换描述/);
+    payload = [{ ...input[0], id: "3", tags: [], ownership: ownership(true) }];
+    savedQuestions.push(...payload);
+    status = 201;
+  } else if (endpoint === "/interview-questions") payload = pageOf([...questions(), ...savedQuestions]);
   else if (endpoint.startsWith("/interview-questions/")) payload = questions().find((item) => item.id === endpoint.split("/")[2]);
   else throw new Error(`Unexpected fixture request: ${endpoint}`);
   return route.fulfill({ status, headers, ...(status === 204 ? {} : { json: payload }) });
@@ -112,6 +149,44 @@ try {
   await page.getByLabel("用户名", { exact: true }).waitFor();
   await screenshot("桌面登录");
   await login("member");
+  await page.getByRole("navigation").getByRole("button", { name: "资料库", exact: true }).click();
+  await page.getByRole("button", { name: "资料助手", exact: true }).click();
+  await page.getByRole("button", { name: "粘贴素材", exact: true }).click();
+  await page.getByLabel("素材正文", { exact: true }).fill(sourceDocument.content);
+  await page.getByLabel("任务要求", { exact: true }).fill("整理资料并生成面经");
+  await page.getByRole("button", { name: "运行任务", exact: true }).click();
+  await page.getByRole("heading", { name: "整理后的笔记" }).waitFor();
+  await screenshot("桌面资料助手");
+  await page.getByRole("button", { name: "编辑并存为资料" }).click();
+  const note = page.getByRole("dialog");
+  assert.match(await note.locator("textarea").inputValue(), /## 摘要/);
+  await note.getByRole("button", { name: "保存", exact: true }).click();
+  await note.waitFor({ state: "hidden" });
+  assert.equal(savedDocuments[0].sourceName, "资料助手");
+  await page.getByRole("button", { name: "核对面经草稿" }).click();
+  const draftsDialog = page.getByRole("dialog");
+  await draftsDialog.getByLabel("问题", { exact: true }).first().fill("修改后的题目");
+  await draftsDialog.getByLabel("保存第 2 题", { exact: true }).uncheck();
+  await draftsDialog.getByRole("button", { name: "保存所选（1）" }).click();
+  await draftsDialog.waitFor({ state: "hidden" });
+  assert.equal(savedQuestions.length, 1);
+  assert.equal(await page.getByRole("button", { name: "核对面经草稿" }).count(), 0);
+  await page.getByRole("button", { name: "资料管理", exact: true }).click();
+  await page.getByRole("heading", { name: "整理后的笔记", exact: true }).waitFor();
+  await page.getByRole("heading", { name: sourceDocument.title, exact: true }).click();
+  await page.getByRole("button", { name: "生成面经", exact: true }).click();
+  await draftsDialog.getByText("原文第 1 行").first().waitFor();
+  await draftsDialog.getByRole("button", { name: "取消", exact: true }).click();
+  await page.getByRole("button", { name: "基于本文提问", exact: true }).click();
+  assert.equal(await page.getByLabel("选择资料", { exact: true }).inputValue(), sourceDocument.id);
+  await page.getByLabel("问题", { exact: true }).fill("MCP 怎么交换工具描述？");
+  await page.getByRole("button", { name: "运行任务", exact: true }).click();
+  await page.getByText("基于资料的答案", { exact: true }).waitFor();
+  await page.getByText("原文第 1 行", { exact: true }).click();
+  await page.getByText(sourceDocument.content, { exact: true }).waitFor({ state: "visible" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await screenshot("移动资料问答");
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByRole("navigation").getByRole("button", { name: "GitHub", exact: true }).click();
   await page.getByRole("tab", { name: /^开源/ }).click();
   await page.getByRole("heading", { name: "暂无开源项目", exact: true }).waitFor();
@@ -150,7 +225,7 @@ try {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await screenshot("桌面用户管理");
   assert.deepEqual(errors, []);
-  console.log("Browser fixture smoke passed: desktop/mobile login, GitHub toolbar alignment, session exit, page restore, read-only controls, user management.");
+  console.log("Browser fixture smoke passed: document assistant, cited answers, note and selected draft saves, desktop/mobile layout, and V2 regression.");
   if (shots) console.log(`Screenshots: ${shots}`);
 } finally {
   await browser.close();

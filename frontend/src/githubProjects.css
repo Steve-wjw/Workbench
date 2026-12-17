@@ -41,7 +41,7 @@
 .github-modal input[readonly] { color: #74817c; background: #f6f8f7; }
 @media (max-width: 620px) {
   .github-toolbar { flex-direction: column; align-items: stretch; gap: 12px; }
-  .github-toolbar .search-field { width: 100%; }
+  .github-toolbar .search-field { width: 100%; flex: none; }
   .github-project-row { align-items: stretch; flex-direction: column; gap: 10px; }
   .github-row-actions { align-self: flex-end; }
   .github-category-tabs { align-self: flex-start; }

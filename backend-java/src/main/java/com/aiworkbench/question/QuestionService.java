@@ -97,6 +97,15 @@ public class QuestionService {
      */
     @Transactional
     public QuestionModels.QuestionResponse create(QuestionModels.CreateQuestionRequest request) {
+        return insert(request);
+    }
+
+    @Transactional
+    public List<QuestionModels.QuestionResponse> createBatch(List<QuestionModels.CreateQuestionRequest> requests) {
+        return requests.stream().map(this::insert).toList();
+    }
+
+    private QuestionModels.QuestionResponse insert(QuestionModels.CreateQuestionRequest request) {
         validateReferences(request.moduleId(), request.tagIds());
         return repository.insert(request);
     }

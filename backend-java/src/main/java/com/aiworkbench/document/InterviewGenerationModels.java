@@ -13,11 +13,16 @@ public final class InterviewGenerationModels {
             String question,
             String answer,
             String detailedAnswer,
-            String difficulty) {
+            String difficulty,
+            List<FollowUp> followUps,
+            List<DocumentAssistantModels.Citation> citations) {
     }
+
+    public record FollowUp(String question, String answer) {}
 
     /** 生成结果。 */
     public record GeneratedQuestionsResponse(
-            List<GeneratedQuestion> questions) {
+            List<GeneratedQuestion> questions,
+            boolean partialContext) {
     }
 }

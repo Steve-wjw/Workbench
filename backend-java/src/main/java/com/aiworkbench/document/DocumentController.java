@@ -163,6 +163,12 @@ public class DocumentController {
         return service.generateInterviewQuestions(id);
     }
 
+    @PostMapping("/assistant")
+    @Operation(summary = "运行资料助手任务")
+    public DocumentAssistantModels.Response assist(@Valid @RequestBody DocumentAssistantModels.Request request) {
+        return service.assist(request);
+    }
+
     /**
      * 手动触发资料重新索引。
      *

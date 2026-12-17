@@ -117,10 +117,26 @@ public class DocumentService {
     /** 根据资料生成不落库的面经草稿。 */
     public InterviewGenerationModels.GeneratedQuestionsResponse generateInterviewQuestions(UUID id) {
         DocumentModels.DocumentResponse document = get(id);
-        if (interviewGenerationService == null) {
-            throw new ApiException(HttpStatus.BAD_GATEWAY, "INTERVIEW_GENERATION_UNAVAILABLE", "当前环境未启用面经生成服务。");
+        return modelService().generate(document.title(), document.content());
+    }
+
+    public DocumentAssistantModels.Response assist(DocumentAssistantModels.Request request) {
+        if (request.documentId() != null) {
+            if (request.title() != null || request.content() != null) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "AMBIGUOUS_DOCUMENT_SOURCE",
+                        "请选择一份库内资料，或粘贴一份素材。");
+            }
+            DocumentModels.DocumentResponse document = get(request.documentId());
+            return modelService().assist(request.action(), document.title(), document.content(), request.instruction());
         }
-        return interviewGenerationService.generate(document.title(), document.content());
+        return modelService().assist(request.action(), request.title(), request.content(), request.instruction());
+    }
+
+    private InterviewGenerationService modelService() {
+        if (interviewGenerationService == null) {
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "INTERVIEW_GENERATION_UNAVAILABLE", "当前环境未启用资料助手。");
+        }
+        return interviewGenerationService;
     }
 
     /**

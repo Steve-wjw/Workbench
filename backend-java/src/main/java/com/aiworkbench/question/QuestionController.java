@@ -1,5 +1,6 @@
 package com.aiworkbench.question;
 
+import java.util.List;
 import java.util.UUID;
 
 import jakarta.validation.Valid;
@@ -76,6 +77,14 @@ public class QuestionController {
     public QuestionModels.QuestionResponse create(
             @Valid @RequestBody QuestionModels.CreateQuestionRequest request) {
         return service.create(request);
+    }
+
+    @PostMapping("/batch")
+    @Operation(summary = "批量保存面试题")
+    @ResponseStatus(HttpStatus.CREATED)
+    public List<QuestionModels.QuestionResponse> createBatch(
+            @Valid @RequestBody QuestionModels.CreateBatchRequest request) {
+        return service.createBatch(request.questions());
     }
 
     /**

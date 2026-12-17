@@ -15,10 +15,10 @@ function text(value: string): string {
 }
 
 /** 只把解析后的 Markdown token 转成 React 节点，不执行或注入原始 HTML。 */
-function renderTokens(tokens: Token[], clickableLinks = true): ReactNode[] {
+function renderTokens(tokens: Token[], clickableLinks = true, allowImages = true): ReactNode[] {
   return tokens.map((token, index) => {
     let node: ReactNode;
-    const children = () => renderTokens("tokens" in token ? token.tokens ?? [] : [], clickableLinks);
+    const children = () => renderTokens("tokens" in token ? token.tokens ?? [] : [], clickableLinks, allowImages);
     switch (token.type) {
       case "space":
       case "def":
@@ -62,7 +62,7 @@ function renderTokens(tokens: Token[], clickableLinks = true): ReactNode[] {
         break;
       }
       case "image": {
-        const src = safeHref(token.href, true);
+        const src = allowImages ? safeHref(token.href, true) : undefined;
         node = src ? <img src={src} alt={text(token.text)} title={token.title ?? undefined} loading="lazy" /> : <span>{text(token.text)}</span>;
         break;
       }
@@ -71,13 +71,13 @@ function renderTokens(tokens: Token[], clickableLinks = true): ReactNode[] {
         break;
       case "list": {
         const list = token as Tokens.List;
-        const items = list.items.map((item, itemIndex) => <li key={itemIndex} className={item.task ? "markdown-task" : undefined}>{item.task && <input type="checkbox" checked={!!item.checked} disabled aria-label={item.checked ? "已完成" : "未完成"} />}{renderTokens(item.tokens, clickableLinks)}</li>);
+        const items = list.items.map((item, itemIndex) => <li key={itemIndex} className={item.task ? "markdown-task" : undefined}>{item.task && <input type="checkbox" checked={!!item.checked} disabled aria-label={item.checked ? "已完成" : "未完成"} />}{renderTokens(item.tokens, clickableLinks, allowImages)}</li>);
         node = list.ordered ? <ol start={typeof list.start === "number" ? list.start : undefined}>{items}</ol> : <ul>{items}</ul>;
         break;
       }
       case "table": {
         const table = token as Tokens.Table;
-        node = <div className="markdown-table-wrap"><table><thead><tr>{table.header.map((cell, cellIndex) => <th key={cellIndex} style={{ textAlign: table.align[cellIndex] ?? undefined }}>{renderTokens(cell.tokens, clickableLinks)}</th>)}</tr></thead><tbody>{table.rows.map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex} style={{ textAlign: table.align[cellIndex] ?? undefined }}>{renderTokens(cell.tokens, clickableLinks)}</td>)}</tr>)}</tbody></table></div>;
+        node = <div className="markdown-table-wrap"><table><thead><tr>{table.header.map((cell, cellIndex) => <th key={cellIndex} style={{ textAlign: table.align[cellIndex] ?? undefined }}>{renderTokens(cell.tokens, clickableLinks, allowImages)}</th>)}</tr></thead><tbody>{table.rows.map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex} style={{ textAlign: table.align[cellIndex] ?? undefined }}>{renderTokens(cell.tokens, clickableLinks, allowImages)}</td>)}</tr>)}</tbody></table></div>;
         break;
       }
       case "html":
@@ -94,7 +94,7 @@ export function renderInlineMarkdown(value: string, clickableLinks = true): Reac
   return renderTokens(marked.Lexer.lexInline(value, { gfm: true }), clickableLinks);
 }
 
-export default function MarkdownPreview({ markdown }: { markdown: string }) {
+export default function MarkdownPreview({ markdown, allowExternalContent = true }: { markdown: string; allowExternalContent?: boolean }) {
   const tokens = useMemo(() => marked.lexer(markdown, { gfm: true }), [markdown]);
-  return <div className="markdown-preview">{markdown.trim() ? renderTokens(tokens) : <p className="muted">暂无预览内容。</p>}</div>;
+  return <div className="markdown-preview">{markdown.trim() ? renderTokens(tokens, allowExternalContent, allowExternalContent) : <p className="muted">暂无预览内容。</p>}</div>;
 }

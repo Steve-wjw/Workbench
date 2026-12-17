@@ -38,6 +38,7 @@ import { readNavigationState, saveNavigationState, type View } from "./navigatio
 import { api } from "./api";
 import GithubProjects, { type GithubCategory } from "./GithubProjects";
 import { AccountBar, editable, type Owned } from "./Auth";
+import DocumentAssistant, { SourceCitations, type AssistantAction, type AssistantDocument, type GeneratedQuestion, type NoteDraft } from "./DocumentAssistant";
 
 /** Java API 的统一分页响应。 */
 type Page<T> = { items: T[]; page: number; size: number; total: number };
@@ -58,11 +59,6 @@ type Question = Owned & {
   detailedAnswer?: string; followUpQuestions?: string; difficulty: string; masteryStatus: string; sourceType: "MANUAL" | "DOCUMENT"; tags: TagItem[]; updatedAt: string;
 };
 
-/** 根据资料生成的待确认面经草稿。 */
-type GeneratedQuestion = {
-  question: string; answer: string; detailedAnswer: string; difficulty: string;
-};
-
 /** 资料列表和详情使用的前端模型。 */
 type DocumentItem = Owned & {
   id: string; moduleId?: string; moduleName?: string; title: string; content: string;
@@ -70,6 +66,8 @@ type DocumentItem = Owned & {
   contentHash?: string; status: string; indexError?: string; indexedAt?: string;
   tags: TagItem[]; updatedAt: string;
 };
+
+type NewDocumentDraft = { draft: NoteDraft; source?: AssistantDocument };
 
 /** 资料索引任务。 */
 type IndexJob = {
@@ -144,7 +142,7 @@ function App() {
   const [error, setError] = useState("");
   const [questionModal, setQuestionModal] = useState<Question | "new" | null>(null);
   const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(initialNavigation.selectedQuestionId);
-  const [documentModal, setDocumentModal] = useState<DocumentItem | "new" | null>(null);
+  const [documentModal, setDocumentModal] = useState<DocumentItem | NewDocumentDraft | "new" | null>(null);
   const [documentImportOpen, setDocumentImportOpen] = useState(false);
   const [githubCategory, setGithubCategory] = useState<GithubCategory>(initialNavigation.githubCategory);
   const [selectedGithubId, setSelectedGithubId] = useState<string | null>(initialNavigation.selectedGithubId);
@@ -371,6 +369,7 @@ function App() {
             onImport={() => setDocumentImportOpen(true)}
             onNew={() => setDocumentModal("new")}
             onEdit={setDocumentModal}
+            onSaveNote={(draft, source) => setDocumentModal({ draft, source })}
             onQuestionsCreated={loadQuestions}
             onReindex={async (id) => {
               await runAction(async () => {
@@ -613,9 +612,10 @@ function QuestionDetail({ question, onBack, onEdit, onDelete, onSaveFollowUps }:
 }
 
 /** 追问以独立问答展示，仅在添加或编辑时出现输入框。 */
-function FollowUpCollection({ value, onChange, view = "preview", onEditingChange, onBusyChange, readOnly = false }: {
+function FollowUpCollection({ value, onChange, view = "preview", onEditingChange, onBusyChange, readOnly = false, allowExternalContent = true }: {
   value?: string; onChange: (value: string) => void | Promise<void>; view?: "preview" | "raw";
   onEditingChange?: (editing: boolean) => void; onBusyChange?: (busy: boolean) => void;
+  allowExternalContent?: boolean;
   readOnly?: boolean;
 }) {
   const items = useMemo(() => parseFollowUps(value), [value]);
@@ -655,8 +655,8 @@ function FollowUpCollection({ value, onChange, view = "preview", onEditingChange
     <div className="follow-up-items">{items.map((item, index) => <section className="follow-up-item" key={index}>
       {editingIndex === index ? <FollowUpForm value={item} saving={saving} onSave={saveItem} onCancel={() => edit(null)} /> : <>
         <div className="follow-up-item-heading"><span>追问 {index + 1}</span>{!readOnly && <div className="row-actions"><button type="button" className="icon-button" title={`编辑追问 ${index + 1}`} aria-label={`编辑追问 ${index + 1}`} disabled={busy} onClick={() => edit(index)}><Pencil size={14} /></button><button type="button" className="icon-button danger" title={`删除追问 ${index + 1}`} aria-label={`删除追问 ${index + 1}`} disabled={busy} onClick={() => { if (window.confirm("确认删除这条追问及其回答？")) void save(items.filter((_, itemIndex) => itemIndex !== index), "追问已删除"); }}><Trash2 size={14} /></button></div>}</div>
-        <div className="follow-up-question">{view === "preview" ? <MarkdownPreview markdown={item.question} /> : <div className="question-raw-content">{item.question}</div>}</div>
-        <div className="follow-up-answer"><h4>回答</h4>{view === "preview" ? <MarkdownPreview markdown={item.answer || "暂无回答"} /> : <div className="question-raw-content">{item.answer || "暂无回答"}</div>}</div>
+        <div className="follow-up-question">{view === "preview" ? <MarkdownPreview markdown={item.question} allowExternalContent={allowExternalContent} /> : <div className="question-raw-content">{item.question}</div>}</div>
+        <div className="follow-up-answer"><h4>回答</h4>{view === "preview" ? <MarkdownPreview markdown={item.answer || "暂无回答"} allowExternalContent={allowExternalContent} /> : <div className="question-raw-content">{item.answer || "暂无回答"}</div>}</div>
       </>}
     </section>)}</div>
     {editingIndex === -1 && <FollowUpForm value={{ question: "", answer: "" }} saving={saving} creating onSave={saveItem} onCancel={() => edit(null)} />}
@@ -687,23 +687,48 @@ function FollowUpForm({ value, saving, creating = false, onSave, onCancel }: {
 }
 
 /** 资料库页面，同时负责资料列表、详情查看和本地关键词筛选。 */
-function DocumentsPage({ documents, selected, restoring = false, onSelect, onImport, onNew, onEdit, onQuestionsCreated, onReindex, onDelete }: {
+function DocumentsPage({ documents, selected, restoring = false, onSelect, onImport, onNew, onEdit, onSaveNote, onQuestionsCreated, onReindex, onDelete }: {
   documents: DocumentItem[]; selected: DocumentItem | null; restoring?: boolean;
   onSelect: (document: DocumentItem | null) => void; onImport: () => void; onNew: () => void;
   onEdit: (document: DocumentItem) => void; onQuestionsCreated: () => Promise<void>; onReindex: (id: string) => Promise<void>; onDelete: (id: string) => Promise<void>;
+  onSaveNote: (note: NoteDraft, source?: AssistantDocument) => void;
 }) {
   const [keyword, setKeyword] = useState("");
+  const [assistant, setAssistant] = useState<{ document?: DocumentItem; action?: AssistantAction } | null>(null);
+  const [questionDraft, setQuestionDraft] = useState<{ questions: GeneratedQuestion[]; source?: AssistantDocument; title: string; onSaved: () => void } | null>(null);
+  const [notice, setNotice] = useState("");
   const filtered = documents.filter((document) => !keyword || `${document.title} ${document.content} ${document.normalizedContent ?? ""}`.toLowerCase().includes(keyword.toLowerCase()));
   if (selected) {
-    return <DocumentDetail document={selected} onBack={() => onSelect(null)} onEdit={onEdit} onReindex={onReindex} onDelete={onDelete} onQuestionsCreated={onQuestionsCreated} />;
+    return <DocumentDetail key={selected.id} document={selected} onBack={() => onSelect(null)}
+      onEdit={onEdit} onReindex={onReindex} onDelete={onDelete} onQuestionsCreated={onQuestionsCreated}
+      onAssist={(action) => { setAssistant({ document: selected, action }); onSelect(null); }} />;
   }
   if (restoring) return <section className="page-section"><button className="back-button" onClick={() => onSelect(null)}><ArrowLeft size={16} />返回资料库</button><p className="muted" role="status">正在加载资料...</p></section>;
   return (
     <section className="page-section">
       <div className="section-heading">
         <div><p className="eyebrow">DOCUMENT LIBRARY</p><h2>资料库</h2></div>
-        <div className="row-actions"><button className="secondary-button" onClick={onNew}><FilePlus2 size={16} />手工资料</button><button className="primary-button" onClick={onImport}><Upload size={16} />导入 Markdown</button></div>
+        {!assistant && <div className="row-actions"><button className="secondary-button" onClick={onNew}><FilePlus2 size={16} />手工资料</button><button className="primary-button" onClick={onImport}><Upload size={16} />导入 Markdown</button></div>}
       </div>
+      <div className="content-tabs" role="group" aria-label="资料库视图">
+        <button type="button" className={!assistant ? "active" : ""} aria-pressed={!assistant} onClick={() => setAssistant(null)}><BookOpen size={15} />资料管理</button>
+        <button type="button" className={assistant ? "active" : ""} aria-pressed={!!assistant} onClick={() => setAssistant((current) => current ?? {})}><Sparkles size={15} />资料助手</button>
+      </div>
+      {assistant ? <>
+        <DocumentAssistant documents={documents} initialDocument={assistant.document} initialAction={assistant.action}
+          onSaveNote={onSaveNote} onReviewQuestions={(questions, source, title, onSaved) => {
+            setNotice("");
+            setQuestionDraft({ questions, source, title, onSaved });
+          }} />
+        {questionDraft && <GeneratedQuestionsModal document={questionDraft.source} title={questionDraft.title} questions={questionDraft.questions}
+          onClose={() => setQuestionDraft(null)} onSaved={async () => {
+            questionDraft.onSaved();
+            setQuestionDraft(null);
+            setNotice("已保存到 AI 面经。");
+            await onQuestionsCreated();
+          }} />}
+        {notice && <p className="muted" role="status">{notice}</p>}
+      </> : <>
       <div className="filter-bar"><label className="search-field"><Search size={16} /><input placeholder="搜索资料标题或内容" value={keyword} onChange={(event) => setKeyword(event.target.value)} /></label></div>
       <div className="list-panel">
         {filtered.length === 0 ? <EmptyState icon={<BookOpen size={19} />} title={keyword ? "没有匹配的资料" : "资料库还是空的"} /> : filtered.map((document) => (
@@ -725,20 +750,25 @@ function DocumentsPage({ documents, selected, restoring = false, onSelect, onImp
         ))}
       </div>
       <p className="result-count">{filtered.length} 份资料</p>
+      </>}
     </section>
   );
 }
 
 /** 资料详情页，展示原文、Markdown 预览、索引状态和任务历史。 */
-function DocumentDetail({ document, onBack, onEdit, onReindex, onDelete, onQuestionsCreated }: {
+function DocumentDetail({ document, onBack, onEdit, onReindex, onDelete, onQuestionsCreated, onAssist }: {
   document: DocumentItem; onBack: () => void; onEdit: (document: DocumentItem) => void; onReindex: (id: string) => Promise<void>; onDelete: (id: string) => Promise<void>; onQuestionsCreated: () => Promise<void>;
+  onAssist: (action: AssistantAction) => void;
 }) {
   const [view, setView] = useState<"preview" | "raw" | "normalized">("preview");
   const [jobs, setJobs] = useState<IndexJob[]>([]);
   const [jobError, setJobError] = useState("");
   const [generationLoading, setGenerationLoading] = useState(false);
   const [generationError, setGenerationError] = useState("");
-  const [generatedQuestions, setGeneratedQuestions] = useState<GeneratedQuestion[] | null>(null);
+  const [generationNotice, setGenerationNotice] = useState("");
+  const [generated, setGenerated] = useState<{ questions: GeneratedQuestion[]; partialContext: boolean } | null>(null);
+  const generationRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => generationRequest.current?.abort(), []);
   useEffect(() => {
     void api<IndexJob[]>(`/documents/${document.id}/jobs`)
       .then(setJobs)
@@ -746,23 +776,38 @@ function DocumentDetail({ document, onBack, onEdit, onReindex, onDelete, onQuest
   }, [document.id]);
   const displayContent = view === "normalized" ? document.normalizedContent ?? "" : document.content;
   const generateQuestions = async () => {
+    if (generationRequest.current) return;
+    const request = new AbortController();
+    generationRequest.current = request;
     setGenerationLoading(true);
     setGenerationError("");
+    setGenerationNotice("");
     try {
-      const result = await api<{ questions: GeneratedQuestion[] }>(`/documents/${document.id}/generate-interview-questions`, { method: "POST" });
-      setGeneratedQuestions(result.questions);
+      const result = await api<{ questions: GeneratedQuestion[]; partialContext: boolean }>(
+        `/documents/${document.id}/generate-interview-questions`, { method: "POST", signal: request.signal });
+      if (!request.signal.aborted) setGenerated(result);
     } catch (requestError) {
-      setGenerationError(requestError instanceof Error ? requestError.message : "生成面经失败");
+      if (!request.signal.aborted) setGenerationError(requestError instanceof Error ? requestError.message : "生成面经失败");
     } finally {
-      setGenerationLoading(false);
+      generationRequest.current = null;
+      if (!request.signal.aborted) setGenerationLoading(false);
     }
   };
   return (
     <section className="page-section">
       <button className="back-button" onClick={onBack}><ArrowLeft size={16} />返回资料库</button>
       <div className="detail-header">
-        <div><p className="eyebrow">DOCUMENT DETAIL</p><h2>{document.title}</h2><p>{document.moduleName ?? "未分类"} · {document.sourceType} · 更新于 {formatDate(document.updatedAt)}</p></div>
-        <div className="row-actions"><button className="secondary-button" onClick={() => void generateQuestions()} disabled={generationLoading}><Sparkles size={15} />{generationLoading ? "生成中" : "生成面经"}</button>{editable(document) && <><button className="secondary-button" onClick={() => void onReindex(document.id)}><RefreshCw size={15} />重新索引</button><button className="secondary-button" onClick={() => onEdit(document)}><Pencil size={15} />编辑</button><button className="icon-button danger" onClick={() => void onDelete(document.id)}><Trash2 size={15} /></button></>}</div>
+        <div><p className="eyebrow">DOCUMENT DETAIL</p><h2>{document.title}</h2><p>{document.moduleName ?? "未分类"} · {document.sourceName === "资料助手" ? "资料助手" : document.sourceType} · 更新于 {formatDate(document.updatedAt)}</p></div>
+        <div className="row-actions">
+          <button className="secondary-button" disabled={generationLoading} onClick={() => onAssist("ORGANIZE")}><Sparkles size={15} />用 AI 整理</button>
+          <button className="secondary-button" disabled={generationLoading} onClick={() => onAssist("ANSWER")}><Bot size={15} />基于本文提问</button>
+          <button className="secondary-button" onClick={() => void generateQuestions()} disabled={generationLoading}><Sparkles size={15} />{generationLoading ? "生成中" : "生成面经"}</button>
+          {editable(document) && <>
+            <button className="secondary-button" onClick={() => void onReindex(document.id)}><RefreshCw size={15} />重新索引</button>
+            <button className="secondary-button" onClick={() => onEdit(document)}><Pencil size={15} />编辑</button>
+            <button className="icon-button danger" title="删除资料" onClick={() => void onDelete(document.id)}><Trash2 size={15} /></button>
+          </>}
+        </div>
       </div>
       <div className="document-meta">
         <span className={`status-chip ${document.status.toLowerCase()}`}>{documentStatusLabel(document.status)}</span>
@@ -772,55 +817,99 @@ function DocumentDetail({ document, onBack, onEdit, onReindex, onDelete, onQuest
       {document.indexError && <div className="alert error"><AlertTriangle size={16} />{document.indexError}</div>}
       {jobError && <div className="alert error"><AlertTriangle size={16} />{jobError}</div>}
       {generationError && <div className="alert error"><AlertTriangle size={16} />{generationError}</div>}
+      {generationNotice && <p className="muted" role="status">{generationNotice}</p>}
       <div className="content-tabs"><button className={view === "preview" ? "active" : ""} onClick={() => setView("preview")}><Eye size={15} />预览</button><button className={view === "raw" ? "active" : ""} onClick={() => setView("raw")}><Code2 size={15} />原文</button><button className={view === "normalized" ? "active" : ""} onClick={() => setView("normalized")}>规范化文本</button></div>
       <article className="document-content">{view === "preview" ? <MarkdownPreview markdown={document.content} /> : displayContent || "暂无内容"}</article>
       <JobHistory jobs={jobs} />
-      {generatedQuestions && <GeneratedQuestionsModal document={document} questions={generatedQuestions} onClose={() => setGeneratedQuestions(null)} onSaved={async () => { setGeneratedQuestions(null); await onQuestionsCreated(); }} />}
+      {generated && <GeneratedQuestionsModal document={document} questions={generated.questions} partialContext={generated.partialContext}
+        onClose={() => setGenerated(null)} onSaved={async () => {
+          setGenerated(null);
+          setGenerationNotice("已保存到 AI 面经。");
+          await onQuestionsCreated();
+        }} />}
     </section>
   );
 }
 
-/** 展示资料生成的面经草稿，确认后写入正式题库。 */
-function GeneratedQuestionsModal({ document, questions, onClose, onSaved }: {
-  document: DocumentItem; questions: GeneratedQuestion[]; onClose: () => void; onSaved: () => Promise<void>;
+/** 确认选中的草稿后，通过同一事务写入题库。 */
+function GeneratedQuestionsModal({ document, title, questions, partialContext, onClose, onSaved }: {
+  document?: AssistantDocument; title?: string; questions: GeneratedQuestion[]; partialContext?: boolean;
+  onClose: () => void; onSaved: () => Promise<void>;
 }) {
+  const [drafts, setDrafts] = useState(() => questions.map((question) => ({ ...question, selected: true })));
+  const [editingFollowUps, setEditingFollowUps] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const saveAll = async () => {
+  const selected = drafts.filter((draft) => draft.selected);
+  const valid = selected.length > 0 && selected.every((draft) => draft.question.trim() && draft.answer.trim());
+  const update = (index: number, patch: Partial<(typeof drafts)[number]>) => {
+    setDrafts((current) => current.map((item, i) => i === index ? { ...item, ...patch } : item));
+  };
+  const saveSelected = async () => {
+    if (!valid || saving || editingFollowUps.length) return;
     setSaving(true);
     setError("");
     try {
-      for (const question of questions) {
-        await api("/interview-questions", {
-          method: "POST",
-          body: JSON.stringify({
-            question: question.question,
-            answer: question.answer,
-            detailedAnswer: question.detailedAnswer,
-            moduleId: document.moduleId ?? null,
-            difficulty: question.difficulty,
-            masteryStatus: "NOT_STARTED",
-            sourceType: "DOCUMENT",
-            tagIds: document.tags.map((tag) => tag.id),
-          }),
-        });
-      }
-      await onSaved();
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "保存面经失败");
-    } finally {
+      await api("/interview-questions/batch", {
+        method: "POST",
+        body: JSON.stringify({ questions: selected.map((draft) => ({
+          question: draft.question.trim(),
+          answer: draft.answer.trim(),
+          detailedAnswer: draft.detailedAnswer,
+          followUpQuestions: serializeFollowUps(draft.followUps ?? []),
+          moduleId: document?.moduleId ?? null,
+          tagIds: document?.tags.map((tag) => tag.id) ?? [],
+          difficulty: draft.difficulty,
+          masteryStatus: "NOT_STARTED",
+          sourceType: "DOCUMENT",
+        })) }),
+      });
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "保存面经失败");
       setSaving(false);
+      return;
+    }
+    try {
+      await onSaved();
+    } catch {
+      // The batch has committed. A refresh failure should not offer another save.
     }
   };
-  return <Modal title="生成面经" onClose={onClose}>
-    <div className="generation-intro">已根据《{document.title}》生成 {questions.length} 条面经草稿，请确认后保存到 AI 面经。</div>
-    <div className="generated-question-list">{questions.map((question, index) => <article className="generated-question" key={`${question.question}-${index}`}><div className="question-meta"><span className={`difficulty ${question.difficulty.toLowerCase()}`}>{difficultyLabel(question.difficulty)}</span><span>草稿 {index + 1}</span></div><h3>{question.question}</h3><div className="generated-answer"><strong>答案</strong><p>{question.answer}</p></div>{question.detailedAnswer && <div className="generated-answer"><strong>详细解释</strong><p>{question.detailedAnswer}</p></div>}</article>)}</div>
-    {error && <div className="alert error"><AlertTriangle size={16} />{error}</div>}
-    <div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>取消</button><button type="button" className="primary-button" disabled={saving} onClick={() => void saveAll()}><Check size={16} />{saving ? "保存中" : "保存全部面经"}</button></div>
+  const close = () => { if (!saving) onClose(); };
+  return <Modal title="核对面经草稿" onClose={close}>
+    <div className="modal-form">
+      <p className="assistant-summary">来源 · {title ?? document?.title ?? "粘贴素材"}</p>
+      {partialContext && <p className="index-warning">原文较长，本次出题使用了部分片段。</p>}
+      <fieldset className="assistant-fields generated-question-list" disabled={saving}>
+        {drafts.map((draft, index) => <article className="generated-question" key={index}>
+          <label className="archive-option"><input type="checkbox" checked={draft.selected}
+            onChange={(event) => update(index, { selected: event.target.checked })} />保存第 {index + 1} 题</label>
+          <label className="field"><span>问题</span><textarea aria-label="问题" rows={2} value={draft.question}
+            onChange={(event) => update(index, { question: event.target.value })} /></label>
+          <label className="field"><span>答案</span><textarea aria-label="答案" rows={3} value={draft.answer}
+            onChange={(event) => update(index, { answer: event.target.value })} /></label>
+          <label className="field"><span>详细解释</span><textarea aria-label="详细解释" rows={3} value={draft.detailedAnswer}
+            onChange={(event) => update(index, { detailedAnswer: event.target.value })} /></label>
+          <SelectField label="难度" value={draft.difficulty} onChange={(difficulty) => update(index, { difficulty })}
+            options={[["EASY", "简单"], ["MEDIUM", "中等"], ["HARD", "困难"]]} />
+          <SourceCitations citations={draft.citations} />
+          <FollowUpCollection value={serializeFollowUps(draft.followUps ?? [])}
+            allowExternalContent={false}
+            onChange={(value) => update(index, { followUps: parseFollowUps(value) })}
+            onEditingChange={(editing) => setEditingFollowUps((current) => editing
+              ? [...current, index] : current.filter((value) => value !== index))} />
+        </article>)}
+      </fieldset>
+      {error && <div className="alert error" role="alert">{error}</div>}
+      <div className="modal-actions">
+        <button type="button" className="secondary-button" disabled={saving} onClick={close}>取消</button>
+        <button type="button" className="primary-button" disabled={saving || !valid || !!editingFollowUps.length} onClick={() => void saveSelected()}>
+          <Check size={16} />{saving ? "保存中" : `保存所选（${selected.length}）`}
+        </button>
+      </div>
+    </div>
   </Modal>;
 }
-
-/** 标签管理页面。 */
 function TagsPage({ tags, onEdit, onNew, onDelete }: { tags: TagItem[]; onEdit: (tag: TagItem) => void; onNew: () => void; onDelete: (id: string) => Promise<void> }) {
   return <section className="page-section"><div className="section-heading"><div><p className="eyebrow">TAXONOMY</p><h2>标签管理</h2></div><button className="primary-button" onClick={onNew}><Plus size={16} />新建标签</button></div><div className="tag-management">{tags.length === 0 ? <EmptyState icon={<Tag size={19} />} title="还没有标签" action="新建标签" onClick={onNew} /> : tags.map((tag) => <div className="tag-management-row" key={tag.id}><span className="color-swatch" style={{ backgroundColor: tag.color ?? "#0f766e" }} /><div className="row-main"><strong>{tag.name}</strong><span>{tag.ownership?.creatorName} · 使用 {tag.usageCount} 次</span></div>{editable(tag) && <div className="row-actions"><button className="icon-button" title="编辑标签" onClick={() => onEdit(tag)}><Pencil size={15} /></button><button className="icon-button danger" title="删除标签" onClick={() => void onDelete(tag.id)}><Trash2 size={15} /></button></div>}</div>)}</div></section>;
 }
@@ -880,13 +969,14 @@ function QuestionModal({ value, modules, tags, onCreateModule, onCreateTag, onCl
 }
 
 /** 手工资料创建和编辑弹窗。 */
-function DocumentModal({ value, modules, tags, onCreateModule, onCreateTag, onClose, onSaved }: { value: DocumentItem | "new"; modules: Module[]; tags: TagItem[]; onCreateModule: (name: string) => Promise<Module>; onCreateTag: (name: string) => Promise<TagItem>; onClose: () => void; onSaved: () => Promise<void> }) {
-  const editing = value !== "new";
-  const [title, setTitle] = useState(editing ? value.title : "");
-  const [content, setContent] = useState(editing ? value.content : "");
-  const [moduleId, setModuleId] = useState(editing ? value.moduleId ?? "" : "");
+function DocumentModal({ value, modules, tags, onCreateModule, onCreateTag, onClose, onSaved }: { value: DocumentItem | NewDocumentDraft | "new"; modules: Module[]; tags: TagItem[]; onCreateModule: (name: string) => Promise<Module>; onCreateTag: (name: string) => Promise<TagItem>; onClose: () => void; onSaved: () => Promise<void> }) {
+  const editing = value !== "new" && "id" in value;
+  const draft = value !== "new" && "draft" in value ? value : undefined;
+  const [title, setTitle] = useState(editing ? value.title : draft?.draft.title ?? "");
+  const [content, setContent] = useState(editing ? value.content : draft ? `## 摘要\n\n${draft.draft.summary}\n\n${draft.draft.markdown}` : "");
+  const [moduleId, setModuleId] = useState(editing ? value.moduleId ?? "" : draft?.source?.moduleId ?? "");
   const [archived, setArchived] = useState(editing && value.status === "ARCHIVED");
-  const [tagIds, setTagIds] = useState(editing ? value.tags.map((tag) => tag.id) : []);
+  const [tagIds, setTagIds] = useState(editing ? value.tags.map((tag) => tag.id) : draft?.source?.tags.map((tag) => tag.id) ?? []);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -898,6 +988,7 @@ function DocumentModal({ value, modules, tags, onCreateModule, onCreateTag, onCl
         title, content, moduleId: moduleId || null, tagIds,
         status: archived ? "ARCHIVED" : editing && value.status === "ARCHIVED" ? "PENDING_INDEX" : undefined,
         sourceType: editing ? undefined : "MANUAL",
+        sourceName: draft ? "资料助手" : undefined,
       };
       await api(editing ? `/documents/${value.id}` : "/documents", {
         method: editing ? "PATCH" : "POST", body: JSON.stringify(body),

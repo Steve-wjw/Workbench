@@ -8,6 +8,9 @@ import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import jakarta.validation.Valid;
 
 import com.aiworkbench.tag.TagModels;
 
@@ -106,6 +109,10 @@ public final class QuestionModels {
             List<UUID> tagIds,
             /** 不传时按手动增加处理。 */
             @Pattern(regexp = "MANUAL|DOCUMENT") String sourceType) {
+    }
+
+    public record CreateBatchRequest(
+            @NotNull @Size(min = 1, max = 3) List<@NotNull @Valid CreateQuestionRequest> questions) {
     }
 
     /**

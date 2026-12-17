@@ -37,10 +37,11 @@ function loadModals() {
       return { ok: true, status: 201, json: async () => ({}) };
     },
   });
-  return { ...module.exports, requests, renderQuestions: (props) => {
+  const render = (component, props) => {
     cursor = 0;
-    return module.exports.QuestionsPage(props);
-  } };
+    return component(props);
+  };
+  return { ...module.exports, requests, render, renderQuestions: (props) => render(module.exports.QuestionsPage, props) };
 }
 
 function findElement(element, predicate) {
@@ -79,28 +80,40 @@ test("manual creation sends MANUAL and editing omits the source field", async ()
   }
 });
 
-test("every confirmed document-generated question is saved with DOCUMENT source", async () => {
-  const { GeneratedQuestionsModal, requests } = loadModals();
+test("only selected and edited document drafts are sent in a single batch with follow-ups", async () => {
+  const { GeneratedQuestionsModal, requests, render } = loadModals();
   let saved = false;
-  const element = GeneratedQuestionsModal({
+  const props = {
     document: { title: "Agent", moduleId: "module-1", tags: [{ id: "tag-1" }] },
     questions: [
-      { question: "First", answer: "Answer", difficulty: "EASY" },
+      { question: "First", answer: "Answer", difficulty: "EASY", followUps: [{ question: "Why?", answer: "**Because**" }] },
       { question: "Second", answer: "Answer", difficulty: "MEDIUM" },
     ],
     onClose: noop, onSaved: async () => { saved = true; },
+  };
+  const element = render(GeneratedQuestionsModal, props);
+  findElement(element, (node) => node.type === "textarea" && node.props.value === "First")
+    .props.onChange({ target: { value: "Edited first" } });
+  const checkboxes = [];
+  findElement(element, (node) => {
+    if (node.type === "input" && node.props.type === "checkbox") checkboxes.push(node);
+    return false;
   });
-  findElement(element, (node) => node.type === "button" && node.props.className === "primary-button").props.onClick();
+  checkboxes[1].props.onChange({ target: { checked: false } });
+  findElement(render(GeneratedQuestionsModal, props), (node) => node.type === "button" && node.props.className === "primary-button").props.onClick();
   await new Promise(setImmediate);
   assert.equal(saved, true);
-  assert.equal(requests.length, 2);
-  for (const request of requests) {
-    assert.equal(request.method, "POST");
-    assert.ok(request.url.endsWith("/interview-questions"));
-    assert.equal(request.body.sourceType, "DOCUMENT");
-    assert.equal(request.body.moduleId, "module-1");
-    assert.deepEqual(request.body.tagIds, ["tag-1"]);
-  }
+  assert.equal(requests.length, 1);
+  const [request] = requests;
+  assert.equal(request.method, "POST");
+  assert.ok(request.url.endsWith("/interview-questions/batch"));
+  assert.equal(request.body.questions.length, 1);
+  const [question] = request.body.questions;
+  assert.equal(question.question, "Edited first");
+  assert.equal(question.sourceType, "DOCUMENT");
+  assert.equal(question.moduleId, "module-1");
+  assert.deepEqual(question.tagIds, ["tag-1"]);
+  assert.deepEqual(JSON.parse(question.followUpQuestions).items, props.questions[0].followUps);
 });
 
 const questionProps = {

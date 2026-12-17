@@ -80,6 +80,7 @@ class V2IntegrationTest {
     @Test void anonymousAndCsrfRequestsAreRejected() throws Exception {
         var anonymous = new Browser();
         anonymous.send("GET", "/interview-questions", null, 401);
+        anonymous.send("POST", "/documents/assistant", Map.of("action", "ORGANIZE", "content", "note"), 401);
         anonymous.send("GET", "/users", null, 401);
         var response = anonymous.raw("POST", "/auth/login", Map.of("username", "admin", "password", PASSWORD), false);
         assertEquals(403, response.statusCode());
@@ -166,6 +167,32 @@ class V2IntegrationTest {
             a.send("GET", "/documents/" + doc.path("id").asText() + "/jobs", null, actor == admin ? 200 : 404);
             if (actor == b) a.send("POST", "/documents/" + doc.path("id").asText() + "/generate-interview-questions", Map.of(), 404);
         }
+    }
+
+    @Test void assistantRespectsDocumentVisibilityAndValidatesSource() throws Exception {
+        var member = member();
+        var other = member();
+        String hidden = create(other, "/documents").path("id").asText();
+        String shared = create(admin, "/documents").path("id").asText();
+        member.send("POST", "/documents/assistant", Map.of("action", "ORGANIZE", "documentId", hidden), 404);
+        member.send("POST", "/documents/assistant", Map.of("action", "ORGANIZE", "documentId", shared), 502);
+        member.send("POST", "/documents/assistant", Map.of("action", "ORGANIZE", "documentId", shared, "content", "extra"), 400);
+        member.send("POST", "/documents/assistant", Map.of("action", "ANSWER", "content", "note"), 400);
+    }
+
+    @Test void batchQuestionsRollBackOnInvisibleTaxonomyAndSaveFollowUps() throws Exception {
+        var member = member();
+        String privateModule = create(member(), "/modules").path("id").asText();
+        String firstQuestion = "batch-" + UUID.randomUUID();
+        var first = Map.of("question", firstQuestion, "answer", "answer", "sourceType", "DOCUMENT",
+                "followUpQuestions", "{\"version\":1,\"items\":[{\"question\":\"Why?\",\"answer\":\"Context\"}]}");
+        var second = Map.of("question", "Second", "answer", "answer", "moduleId", privateModule);
+        member.send("POST", "/interview-questions/batch", Map.of("questions", java.util.List.of(first, second)), 400);
+        assertEquals(0L, member.send("GET", "/interview-questions?keyword=" + firstQuestion, null).path("total").asLong());
+        var result = member.send("POST", "/interview-questions/batch", Map.of("questions", java.util.List.of(first)), 201);
+        assertEquals("DOCUMENT", result.get(0).path("sourceType").asText());
+        assertEquals(first.get("followUpQuestions"), result.get(0).path("followUpQuestions").asText());
+        assertTrue(result.get(0).path("ownership").path("canEdit").asBoolean());
     }
 
     @Test void multipartImportEnforcesClassificationBeforeWritingFiles() throws Exception {
